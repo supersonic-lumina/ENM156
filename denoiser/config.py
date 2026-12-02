@@ -15,18 +15,68 @@ import sys
 import tomllib
 import subprocess
 import torch
-from dataclassess import dataclass
+from dataclasses import dataclass
 from typing import Any
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 
-@dataclass (frozen=True, slots=True)
+@dataclass(frozen=True, slots=True)
 class Setting:
-        kind: type
-        choices: tuple | None = None
-        minimum: float | None = None
-        maximum: float | None = None
+    """Specs of what a single setting may hold.
+      kind     the type, or a tuple of types when several are allowed, e.g. (int, str);
+               a float setting also takes an int, an int setting never takes true/false
+      item     for a list: the type of each element
+      choices  the only values allowed
+      minimum, maximum
+               inclusive limits for a number, or for each number in a list
+      check    a function that may check other rules"""
+    kind: type | tuple[type, ...]
+    item: type | None = None
+    choices: tuple | None = None
+    minimum: float | None = None
+    maximum: float | None = None
+    check: Callable[[Any], str | None] | None = None
+
+
+def _is_kind(value: object, kind: type | tuple[type, ...]) -> bool:
+    for k in kind if isinstance(kind, tuple) else (kind,):
+        if k is float:
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return True
+        elif k is int:
+            if isinstance(value, int) and not isinstance(value, bool):
+                return True
+        elif isinstance(value, k):
+            return True
+    return False
+
+
+def _kind_name(kind: type | tuple[type, ...]) -> str:
+    return " or ".join(k.__name__ for k in (kind if isinstance(kind, tuple) else (kind,)))
+
+
+def check_value(path: str, value: object, setting: Setting) -> str | None:
+    """What is wrong with `value` for the setting `path` ("section.key"), or None if it's valid."""
+    if not _is_kind(value, setting.kind):
+        return f"{path} must be {_kind_name(setting.kind)}, got {value!r} ({type(value).__name__})"
+    if isinstance(value, list) and setting.item is not None:
+        for i, element in enumerate(value):
+            if not _is_kind(element, setting.item):
+                return (f"{path}[{i}] must be {_kind_name(setting.item)}, "
+                        f"got {element!r} ({type(element).__name__})")
+    if setting.choices is not None and value not in setting.choices:
+        return f"{path} must be one of {', '.join(map(repr, setting.choices))}, got {value!r}"
+    for number in value if isinstance(value, list) else (value,):
+        if not isinstance(number, (int, float)) or isinstance(number, bool):
+            continue
+        if setting.minimum is not None and number < setting.minimum:
+            return f"{path} must be at least {setting.minimum}, got {number!r}"
+        if setting.maximum is not None and number > setting.maximum:
+            return f"{path} must be at most {setting.maximum}, got {number!r}"
+    if setting.check is not None and (problem := setting.check(value)):
+        return f"{path} {problem}, got {value!r}"
+    return None
 
 def get_repo_root(start: Path | None = None) -> Path:
     """Objective repo root retrieval."""
