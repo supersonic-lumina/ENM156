@@ -5,13 +5,11 @@ import math
 
 import torch
 
-from .config import MODEL_SECTIONS, merge, resolve_path
+from .config import MODEL_SECTIONS, MODEL_TYPES, merge, resolve_path
 from .nets import MLP, TCN
 from .filterbank import describe_filterbank
 from .snn.nets import LIFNet
 from .pipeline import check_stft, filterbank, hop, io_sizes, is_complex, n_freq, out_activation
-
-MODEL_TYPES = ("mlp", "tcn", "snn")
 
 
 def model_type(cfg):

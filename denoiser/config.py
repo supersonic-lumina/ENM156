@@ -78,6 +78,52 @@ def check_value(path: str, value: object, setting: Setting) -> str | None:
         return f"{path} {problem}, got {value!r}"
     return None
 
+
+def positive(value: float) -> str | None:
+    return None if value > 0 else "must be greater than 0"
+
+
+MODEL_TYPES = ("mlp", "tcn", "snn")
+OUTPUTS = ("magnitude", "mask", "complex_mask")
+
+# Every setting there is, by [section] and key, and the values it may hold. The
+# defaults, and what each setting does, are in config.toml.
+SETTINGS: dict[str, dict[str, Setting]] = {
+    "data": {
+        "voicebank_dir": Setting(str),
+        "train_dir": Setting(str),
+        "val_dir": Setting(str),
+        "test_dir": Setting(str),
+        "sample_rate": Setting(int, minimum=1),
+        "audio_cache": Setting(str),
+        "device": Setting(str),
+        "audio_device": Setting(str),
+        "vram_fraction": Setting(float, maximum=1, check=positive),
+    },
+    "stft": {
+        "n_fft": Setting(int, minimum=2),
+        "hop": Setting(int, minimum=1),
+        "long_factor": Setting(int, minimum=0),
+        "causal": Setting(bool),
+    },
+    "model": {
+        "type": Setting(str, choices=MODEL_TYPES),
+        "hidden": Setting(list, item=int, minimum=1),
+        "output": Setting(str, choices=OUTPUTS),
+        "compress": Setting(float, check=positive),
+        "mag_weight": Setting(float, minimum=0, maximum=1),
+        "mag_input": Setting(bool),
+        "mask_bound": Setting(float, minimum=0),
+        "filterbank": Setting(str),
+    },
+    "tcn": {
+        "channels": Setting(int, minimum=1),
+        "kernel": Setting(int, minimum=1),
+        "dilations": Setting(list, item=int, minimum=1),
+    },
+}
+
+
 def get_repo_root(start: Path | None = None) -> Path:
     """Objective repo root retrieval."""
     start = Path(start or Path.cwd()).expanduser().resolve()

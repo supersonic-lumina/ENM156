@@ -18,12 +18,11 @@ import soundfile as sf
 import torch
 import torch.nn.functional as F
 
-from .config import resolve_path
+from .config import OUTPUTS, resolve_path
 from .features import (analysis, apply_mask, compress, decompress, frame_spectrum, from_frames,
                        front_padding, magnitude, pool_long_mag, synthesis, to_frames, widest_window)
 from .filterbank import load_filterbank
 
-OUTPUTS = ("magnitude", "mask", "complex_mask")
 OUT_ACTIVATIONS = {"magnitude": "relu", "mask": "sigmoid", "complex_mask": None}
 
 
