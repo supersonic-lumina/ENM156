@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from denoiser.pesq_loss import fft_lfilter, make_pesq_loss  # noqa: E402
 from evaluate import score_pair  # noqa: E402
-from test_scripts import noise, speech  # noqa: E402  (tests/ is on the path: this file's folder)
+from fake_audio import noise, speech  # noqa: E402  (tests/ is on the path: this file's folder)
 
 SR = 16000
 failures: list[str] = []
