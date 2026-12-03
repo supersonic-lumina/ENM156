@@ -3,6 +3,8 @@ Checks the settings files, without a dataset:
   - --config and --set apply in the order given; a missing file is an error
   - a run's config.toml loads back to the same settings, except the machine
     and output settings, which it lists as comments instead
+  - SETTINGS (denoiser/config.py) and config.toml list the same settings, and
+    every default is valid
   - every file in experiments/ loads and only sets keys config.toml knows
   - the log starts with the command
 
@@ -18,8 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from denoiser.config import (MACHINE_SETTINGS, OUTPUT_SETTINGS, add_config_args, load_config,  # noqa: E402
-                             read_toml, save_run_config)
+from denoiser.config import (MACHINE_SETTINGS, OUTPUT_SETTINGS, SETTINGS, add_config_args,  # noqa: E402
+                             check_value, load_config, read_toml, save_run_config)
 
 failures: list[str] = []
 
@@ -77,6 +79,15 @@ def main() -> None:
               "--config with a run's config.toml repeats its settings, keeps your own data folders")
 
     defaults = read_toml(ROOT / "config.toml")
+    declared = {f"{s}.{k}" for s, keys in SETTINGS.items() for k in keys}
+    in_toml = {f"{s}.{k}" for s, keys in defaults.items() for k in keys}
+    check(declared == in_toml, "SETTINGS and config.toml have the same settings"
+          + (f" (only in SETTINGS: {sorted(declared - in_toml)}, only in config.toml: {sorted(in_toml - declared)})"
+             if declared != in_toml else ""))
+    invalid = [problem for s, keys in SETTINGS.items() for k, setting in keys.items() if k in defaults.get(s, {})
+               if (problem := check_value(f"{s}.{k}", defaults[s][k], setting))]
+    check(not invalid, "every default in config.toml is valid" + (f": {invalid}" if invalid else ""))
+
     for path in sorted((ROOT / "experiments").glob("*.toml")):
         unknown = [f"{s}.{k}" for s, keys in read_toml(path).items() for k in keys if k not in defaults.get(s, {})]
         check(not unknown and not refused(lambda: parse(["--config", str(path)])),

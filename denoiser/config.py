@@ -87,6 +87,11 @@ def between_0_and_1(value: float) -> str | None:
     return None if 0 < value < 1 else "must be between 0 and 1, exclusively"
 
 
+def blank_or_count(value: int | str) -> str | None:
+    """For a clip count where "" means all, like 0 does."""
+    return None if value == "" or isinstance(value, int) else 'must be a number or ""'
+
+
 MODEL_TYPES = ("mlp", "tcn", "snn")
 OUTPUTS = ("magnitude", "mask", "complex_mask")
 LR_SCHEDULES = ("step", "wsd")
@@ -163,6 +168,49 @@ SETTINGS: dict[str, dict[str, Setting]] = {
         "output_dir": Setting(str),
         "save_checkpoints": Setting(int, choices=CHECKPOINT_MODES),
         "init_from": Setting(str),
+    },
+    "filterbank": {
+        "filters": Setting(int, minimum=1),
+        "kernel": Setting(int, minimum=1),
+        "stride": Setting(int, minimum=1),
+        "relu": Setting(bool),
+        "epochs": Setting(int, minimum=1),
+        "lr": Setting(float, check=positive),
+        "lr_end": Setting(float, check=positive),  # the lr decay divides by lr and takes a root
+        "batch_size": Setting(int, minimum=1),
+        "crop_seconds": Setting(float, check=positive),
+        "max_train": Setting((int, str), minimum=0, check=blank_or_count),
+        "max_val": Setting((int, str), minimum=0, check=blank_or_count),
+        "pesq_weight": Setting(float, minimum=0),
+        "output_dir": Setting(str),
+    },
+    "mix": {
+        "vctk_dir": Setting(str),
+        "demand_dir": Setting(str),
+        "voicebank_logs": Setting(str),
+        "vctk_mic": Setting(str, choices=("mic1", "mic2")),
+        "vctk_level": Setting(float),
+        "seconds": Setting(float, check=positive),
+        "snr_min": Setting(float),
+        "snr_max": Setting(float),
+        "voicebank_passes": Setting(int, minimum=1),
+        "vctk_passes": Setting(int, minimum=1),
+        "val_speakers": Setting(int, minimum=0),
+        "val_noise_share": Setting(float, minimum=0, maximum=1),
+        "pause_min": Setting(float, minimum=0),
+        "pause_max": Setting(float, minimum=0),
+        "crossfade": Setting(float, minimum=0),
+        "seed": Setting(int),
+    },
+    "pesq": {
+        "mse_weight": Setting(float, minimum=0),
+        "mse_scale": Setting(float, check=positive),  # divides the MSE term
+        "stoi_weight": Setting(float, minimum=0),
+        "stoi_scale": Setting(float, check=positive),
+        "init_from": Setting(str),
+        "batch_size": Setting(int, minimum=1),
+        "crop_seconds": Setting(float, check=positive),
+        "crop_step": Setting(float, check=positive),
     },
 }
 
