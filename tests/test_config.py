@@ -5,6 +5,8 @@ Checks the settings files, without a dataset:
     suggesting the closest real name
   - a value of the wrong type, outside its choices or limits is refused,
     naming where it came from
+  - --unchecked-settings turns the refusals into warnings for one run
+  - a checkpoint with values SETTINGS doesn't allow loads, with a warning
   - a run's config.toml loads back to the same settings, except the machine
     and output settings, which it lists as comments instead
   - SETTINGS (denoiser/config.py) and config.toml list the same settings, and
@@ -15,7 +17,9 @@ Checks the settings files, without a dataset:
   .venv/bin/python tests/test_config.py
 """
 import argparse
+import contextlib
 import copy
+import io
 import sys
 import tempfile
 import tomllib
@@ -24,8 +28,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from denoiser.config import (MACHINE_SETTINGS, OUTPUT_SETTINGS, SETTINGS, add_config_args,  # noqa: E402
-                             check_value, load_config, read_toml, save_run_config)
+import torch  # noqa: E402
+
+from denoiser.config import (MACHINE_SETTINGS, OUTPUT_SETTINGS, SETTINGS, UNCHECKED,  # noqa: E402
+                             add_config_args, check_value, load_config, read_toml, save_run_config)
+from denoiser.model import load_checkpoint, make_model, save_checkpoint  # noqa: E402
 
 failures: list[str] = []
 
@@ -115,6 +122,32 @@ def main() -> None:
         bad_value.write_text("[train]\nbatch_size = 0\n")
         check(f"(from --config {bad_value})" in refusal(lambda: parse(["--config", str(bad_value)])),
               "a bad value in a --config file is refused, naming the file")
+
+        # --unchecked-settings: the same problems, only as warnings, for this run
+        check("run with --unchecked-settings" in refusal(lambda: parse(["--set", "train.epoch=5"])),
+              "a refusal says how to try the setting anyway")
+        warnings = io.StringIO()
+        with contextlib.redirect_stderr(warnings):
+            cfg = parse(["--set", "train.epoch=5", "--unchecked-settings", "--set", "train.lr=0"])
+        check(cfg["train"]["epoch"] == 5 and cfg["train"]["lr"] == 0,
+              "--unchecked-settings loads unknown settings and values SETTINGS doesn't allow")
+        check("unknown setting train.epoch" in warnings.getvalue() and "train.lr must be" in warnings.getvalue(),
+              "--unchecked-settings still prints every problem")
+        with contextlib.redirect_stderr(io.StringIO()):
+            check(load_config(["train.epoch=5", UNCHECKED])["train"]["epoch"] == 5,
+                  "UNCHECKED in load_config's list is the same as --unchecked-settings")
+
+        # a checkpoint holding a value SETTINGS doesn't allow (e.g. saved by an unchecked run) still loads
+        cfg = parse(["--set", "model.hidden=[8]"])
+        save_checkpoint(make_model(cfg), cfg, tmp / "model.pt")
+        checkpoint = torch.load(tmp / "model.pt", weights_only=True)
+        checkpoint["config"]["snn"]["init_gain"] = 0
+        torch.save(checkpoint, tmp / "model.pt")
+        warnings = io.StringIO()
+        with contextlib.redirect_stderr(warnings):
+            stopped = refusal(lambda: load_checkpoint(tmp / "model.pt", cfg, torch.device("cpu")))
+        check(not stopped and "snn.init_gain must be greater than 0" in warnings.getvalue(),
+              "a checkpoint with a value SETTINGS doesn't allow loads, with a warning")
 
         # a run's config.toml: same settings back, minus machine and output settings
         cfg = parse(["--set", "train.epochs=3", "--set", "snn.hidden=[64, 32]", "--set", "model.type=\"snn\""])

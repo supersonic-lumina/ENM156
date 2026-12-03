@@ -8,6 +8,9 @@ SETTINGS below lists every setting and the values it may have; config.toml holds
 their defaults and what they do. Each of the layers above is checked against
 SETTINGS (check_layer), and a run stops on an unknown setting, with the closest
 real name, or on a value SETTINGS doesn't allow, naming where it came from.
+--unchecked-settings turns that into warnings for one run, e.g. to try a setting
+locally before it is added to SETTINGS. It is a command-line flag only, never a
+setting, so it can't stay on by mistake.
 
 Every training run writes the settings it used to config.toml in its output
 folder (save_run_config), and its log starts with the exact command, so a run
@@ -219,6 +222,7 @@ SETTINGS: dict[str, dict[str, Setting]] = {
 }
 
 
+
 def find_root() -> Path:
     """The repository: the closest folder above this file that holds config.toml."""
     for folder in Path(__file__).resolve().parents:
@@ -286,7 +290,10 @@ def parse_set(item: str) -> dict[str, dict[str, Any]]:
     return {section: {name: value}}
 
 
-CONFIG_FILE_MARK = "@"  # how --config files are told apart from --set items in the same list
+# --config files and --unchecked-settings go in the same list as the --set items (args.set),
+# so every script passes the whole command line on with load_config(args.set)
+CONFIG_FILE_MARK = "@"  # starts a --config file
+UNCHECKED = "--unchecked-settings"
 
 
 def read_toml(path: Path) -> dict[str, Any]:
@@ -294,18 +301,14 @@ def read_toml(path: Path) -> dict[str, Any]:
         return tomllib.load(f)
 
 
-def load_config(overrides: Sequence[str] = ()) -> dict[str, Any]:
-    """The settings: config.toml, config.local.toml, then `overrides` in order:
-    --set items ("section.key=value") and --config files ("@" + path).
-    Stops, listing every problem, if any of them names a setting that doesn't exist
-    or gives one a value it can't have (see SETTINGS)."""
-    cfg = read_toml(GLOBAL_CONFIG)
-    problems = check_layer(cfg, GLOBAL_CONFIG.name)
+def read_layers(overrides: Sequence[str]) -> list[tuple[dict[str, Any], str]]:
+    """Every layer of settings, in the order they apply, each with where it came from."""
+    layers = [(read_toml(GLOBAL_CONFIG), GLOBAL_CONFIG.name)]
     if LOCAL_CONFIG.exists():
-        local_cfg = read_toml(LOCAL_CONFIG)
-        problems += check_layer(local_cfg, LOCAL_CONFIG.name)
-        merge(cfg, local_cfg)
+        layers.append((read_toml(LOCAL_CONFIG), LOCAL_CONFIG.name))
     for item in overrides:
+        if item == UNCHECKED:
+            continue
         if item.startswith(CONFIG_FILE_MARK):
             file = item[len(CONFIG_FILE_MARK):].strip()
             if not file:
@@ -313,13 +316,28 @@ def load_config(overrides: Sequence[str] = ()) -> dict[str, Any]:
             path = resolve_path(file)
             if not path.is_file():
                 raise SystemExit(f"--config: no such file {path}")
-            layer, source = read_toml(path), f"--config {file}"
+            layers.append((read_toml(path), f"--config {file}"))
         else:
-            layer, source = parse_set(item), f"--set {item}"
-        problems += check_layer(layer, source)
-        merge(cfg, layer)
+            layers.append((parse_set(item), f"--set {item}"))
+    return layers
+
+
+def load_config(overrides: Sequence[str] = ()) -> dict[str, Any]:
+    """The settings: config.toml, config.local.toml, then `overrides` in order:
+    --set items ("section.key=value") and --config files ("@" + path).
+    Stops, listing every problem, if any of them names a setting that doesn't exist
+    or gives one a value it can't have (see SETTINGS). With UNCHECKED in
+    `overrides` (--unchecked-settings), the problems are only printed as warnings."""
+    layers = read_layers(overrides)
+    problems = [problem for layer, source in layers for problem in check_layer(layer, source)]
+    if problems and UNCHECKED not in overrides:
+        raise SystemExit("Problems with the settings:\n  " + "\n  ".join(problems)
+                         + f"\n(to try settings that aren't in SETTINGS yet, run with {UNCHECKED})")
     if problems:
-        raise SystemExit("Problems with the settings:\n  " + "\n  ".join(problems))
+        print("Warning, these settings would stop a checked run:\n  " + "\n  ".join(problems), file=sys.stderr)
+    cfg: dict[str, Any] = {}
+    for layer, _ in layers:
+        merge(cfg, layer)
     return cfg
 
 
@@ -330,6 +348,9 @@ def add_config_args(ap: argparse.ArgumentParser) -> None:
                     type=lambda path: CONFIG_FILE_MARK + path,
                     help="Read settings from a TOML file, e.g. experiments/snn-1x256.toml or a run's "
                          "config.toml (repeatable; applied in order with --set).")
+    ap.add_argument(UNCHECKED, action="append_const", dest="set", const=UNCHECKED,
+                    help="Only warn about unknown settings and values SETTINGS doesn't allow, for this "
+                         "run: to try a setting locally before adding it to SETTINGS and config.toml.")
 
 
 # Machine-specific settings (paths, GPU), saved only as comments in a run's config.toml.

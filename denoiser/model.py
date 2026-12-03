@@ -2,6 +2,7 @@
 remember the settings they were trained with."""
 import copy
 import math
+import sys
 
 import torch
 
@@ -155,12 +156,15 @@ def load_checkpoint(path, cfg, device):
         stored["model"].setdefault("mag_input", False)
         stored["model"].setdefault("mask_bound", 0)
         stored["model"].setdefault("filterbank", "")  # saved before it could replace the STFT
-        # these settings skip load_config, so they're checked here; settings that no longer exist are left alone
+        # these settings skip load_config, so they're checked here; settings that no longer exist are
+        # left alone. Only a warning: the model was trained with them (a run with --unchecked-settings
+        # can save values SETTINGS doesn't allow), so refusing would make the checkpoint unusable
         problems = [problem for section, keys in stored.items() for key, value in keys.items()
                     if key in SETTINGS.get(section, {})
                     if (problem := check_value(f"{section}.{key}", value, SETTINGS[section][key]))]
         if problems:
-            raise SystemExit(f"{path} holds settings that aren't valid:\n  " + "\n  ".join(problems))
+            print(f"Warning, {path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(problems),
+                  file=sys.stderr)
         merge(cfg, stored)
         state = checkpoint["state_dict"]
     else:

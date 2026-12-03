@@ -96,6 +96,9 @@ stops the run with what's wrong, where it came from, and the closest real settin
 unknown setting train.epoch (from --set train.epoch=5); did you mean train.epochs?
 ```
 
+To try a setting before adding it to `SETTINGS` and `config.toml`, run with `--unchecked-settings`:
+the problems are then only printed as warnings, for that run.
+
 ### Evaluation
 
 ```bash
