@@ -89,18 +89,26 @@ def plot_runs(runs, output=None):
         print("No metrics found to plot.")
         return
 
-    # Create a grid with two columns and enough rows for all metrics.
+    # Create a grid with two plots per row
     ncols = 2
     nrows = (len(ordered_metrics) + ncols - 1) // ncols
 
-    fig, axes = plt.subplots(
-        nrows,
-        ncols,
-        figsize=(12, 3 * nrows),
-        squeeze=False
+    fig = plt.figure(figsize=(14, 3 * nrows))
+
+    # Divide the figure into a grid with three columns, the last one for the legend
+    gs = fig.add_gridspec(
+        nrows=nrows,
+        ncols=3,
+        width_ratios=[1, 1, 0.2]
     )
 
-    axes = axes.flatten()
+    axes = [
+        fig.add_subplot(gs[i // 2, i % 2])
+        for i in range(len(ordered_metrics))
+    ]
+
+    legend_ax = fig.add_subplot(gs[:, 2])
+    legend_ax.axis("off")
 
     # Plot each metric in its own subplot.
     for ax, metric in zip(axes, ordered_metrics):
@@ -125,17 +133,16 @@ def plot_runs(runs, output=None):
     for ax in axes[len(ordered_metrics):]:
         ax.set_visible(False)
 
-    fig.legend(
+    # Display legend in the dedicated right-hand column.
+    legend = legend_ax.legend(
         handles,
         labels,
-        loc="upper center",
-        bbox_to_anchor=(0.5, 1.0),
-        ncol=min(len(labels), 4),
-        fontsize=8
+        loc="upper left",
+        bbox_to_anchor=(0, 1),
+        fontsize=7
     )
 
     fig.tight_layout(pad=2.0, h_pad=3.0, w_pad=3.0)
-    fig.subplots_adjust(top=0.90)
 
     if output:
         output = Path(output)
