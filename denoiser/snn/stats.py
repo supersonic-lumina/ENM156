@@ -11,7 +11,7 @@ The whole pipeline is counted, in parts that are reported separately:
   STFT & features  everything around the network (pipeline_ops): the STFT
                    of the input, the features the model gets, applying its
                    output to the noisy spectrum, the inverse STFT
-  registered terms anything added with register_cost_term (see below)
+  extra terms      anything a caller passes to CostMeter.cost(terms=...)
 
 Operation types and their energy, in pJ per operation (ENERGY_PJ; override
 them in the [energy] section of config.toml):
@@ -51,15 +51,18 @@ neuron updates were counted on their own, plus a spiking network's bias
 adds, which it left out. They are a convention for
 comparing networks with each other, not a measurement of any hardware.
 
-Extending: register_cost_term(name, fn) adds a cost term without editing
-this file. fn(model, cfg, per_frame_spikes) returns {"ops": ..., "pj": ...}
-per frame (or None to leave it out for this model); it is printed on its
-own line and added to the total. cfg is the model's settings, including
-the [energy] section (energy_table(cfg) gives it with the defaults filled
-in, and a term may read keys of its own from it); per_frame_spikes is a
-spiking network's spikes per frame of each layer, or None for other networks.
+Extending: CostMeter.cost(cfg, terms={name: fn}) adds cost terms for that
+one estimate, without editing this file and without global state.
+fn(model, cfg, per_frame_spikes) returns {"ops": ..., "pj": ...} per frame
+(or None to leave it out for this model); it is printed on its own line and
+added to the total. cfg is the model's settings, including the [energy]
+section (energy_table(cfg) gives it with the defaults filled in, and a term
+may read keys of its own from it); per_frame_spikes is a spiking network's
+spikes per frame of each layer, or None for other networks.
 """
 import math
+from collections.abc import Callable, Mapping
+from typing import Any, Optional
 
 import torch.nn as nn
 
@@ -71,22 +74,12 @@ PJ_PER_MAC = ENERGY_PJ["mac"]  # the names older code uses
 PJ_PER_SYNOP = ENERGY_PJ["synop"]
 WEIGHT_BITS = 32  # a 32-bit float weight, as the energy figures assume
 
-_cost_terms = {}  # name -> fn, in the order they were registered
+Config = Mapping[str, Any]  # the merged settings, as denoiser.config reads them
+# fn(model, cfg, per_frame_spikes) -> {"ops": per frame, "pj": per frame} or None
+CostTerm = Callable[[nn.Module, Config, Optional[list[float]]], Optional[dict[str, float]]]
 
 
-def register_cost_term(name, fn):
-    """Adds a cost term to every cost estimate made with settings from here
-    on (CostMeter.cost(cfg)). fn(model, cfg, per_frame_spikes) -> {"ops":
-    operations per frame, "pj": energy per frame in pJ}, or None to leave it
-    out for this model. Registering a name again replaces its function."""
-    _cost_terms[name] = fn
-
-
-def unregister_cost_term(name):
-    _cost_terms.pop(name, None)
-
-
-def energy_table(cfg=None):
+def energy_table(cfg: Optional[Config] = None) -> dict[str, float]:
     """pJ per operation type: ENERGY_PJ, overridden by cfg["energy"]."""
     table = dict(ENERGY_PJ)
     for key, value in ((cfg or {}).get("energy") or {}).items():
@@ -96,20 +89,20 @@ def energy_table(cfg=None):
     return table
 
 
-def macs_per_frame(model):
+def macs_per_frame(model: nn.Module) -> int:
     """MACs of a conventional network per frame: one per weight of its
     linear and convolution layers (normalisation and activations left out)."""
     return sum(m.weight.numel() for m in model.modules() if isinstance(m, (nn.Linear, nn.Conv1d)))
 
 
-def fan_out(model):
+def fan_out(model: SpikingModel) -> list[int]:
     """For each spiking layer of a LIFNet: the weights one spike arrives at."""
     targets = [*model.hidden[1:], model.n_out]
     own = model.hidden if model.recurrent is not None else [0] * len(model.hidden)
     return [t + o for t, o in zip(targets, own)]
 
 
-def fft_ops(n):
+def fft_ops(n: int) -> float:
     """Real multiply-adds of one real FFT (or inverse real FFT) of n points,
     counted as n * log2(n): a radix-2 complex FFT has (n / 2) * log2(n)
     butterflies of 4 real multiply-adds each (2 n log2 n), and a real input
@@ -119,7 +112,7 @@ def fft_ops(n):
     return n * math.log2(n) if n > 1 else 0.0
 
 
-def pipeline_ops(cfg):
+def pipeline_ops(cfg: Config) -> dict[str, float]:
     """Operations per frame outside the network, in fft_mac units:
     {"analysis", "features", "output", "synthesis"}. With N = stft.n_fft,
     F = N // 2 + 1 bins and a long window of L = N * stft.long_factor:
@@ -174,11 +167,12 @@ class CostMeter:
     cost is that of the clips it actually ran on. For other models there is
     nothing to add up: their cost per frame is fixed."""
 
-    def __init__(self, model):
+    def __init__(self, model: nn.Module) -> None:
         self.model = model
-        self.frames, self.spikes = 0, None
+        self.frames: int = 0
+        self.spikes: Optional[list[float]] = None
 
-    def add(self):
+    def add(self) -> None:
         """Call after each forward pass."""
         stats = getattr(self.model, "stats", None)
         if stats is None:
@@ -186,7 +180,7 @@ class CostMeter:
         self.frames += stats["frames"]
         self.spikes = [a + b for a, b in zip(self.spikes or [0] * len(stats["spikes"]), stats["spikes"])]
 
-    def network_ops(self):
+    def network_ops(self) -> dict[str, Any]:
         """The network's operations per frame: {"macs", "neuron_updates",
         "synops", "bias_adds", "weights_read", "rates" (spikes per neuron per time step,
         per layer), "per_frame_spikes" (per layer; None if not spiking)}."""
@@ -217,39 +211,42 @@ class CostMeter:
                 "rates": [s / (h * steps) for s, h in zip(per_frame, model.hidden)],
                 "per_frame_spikes": per_frame}
 
-    def cost(self, cfg=None):
+    def cost(self, cfg: Optional[Config] = None,
+             terms: Optional[Mapping[str, CostTerm]] = None) -> dict[str, Any]:
         """Per frame: the network's operations (network_ops) and
           memory_bits  bits of weights the network reads
           network_pj   the network's energy estimate (all "pj" used to be)
           pipeline     {"ops", "pj", "parts": pipeline_ops(cfg)}: STFT & features
-          terms        {name: {"ops", "pj"}}: the registered cost terms
+          terms        {name: {"ops", "pj"}}: the extra cost terms
           pj           the total energy estimate
         cfg: the model's settings, which also give the [energy] table.
-        Without them only the network is counted, at the default energies."""
+        Without them only the network is counted, at the default energies.
+        terms: {name: fn} of extra cost terms (see the module docstring),
+        counted only with cfg."""
         ops = self.network_ops()
         pj = energy_table(cfg)
         bits = ops["weights_read"] * WEIGHT_BITS
         network_pj = (ops["macs"] * pj["mac"] + ops["neuron_updates"] * pj["neuron_update"]
                       + (ops["synops"] + ops["bias_adds"]) * pj["synop"] + bits * pj["memory_bit"])
-        pipeline, terms = None, {}
+        pipeline, counted = None, {}
         if cfg is not None:
             parts = pipeline_ops(cfg)
             total_ops = sum(parts.values())
             pipeline = {"ops": total_ops, "pj": total_ops * pj["fft_mac"], "parts": parts}
-            for name, fn in _cost_terms.items():
+            for name, fn in (terms or {}).items():
                 term = fn(self.model, cfg, ops["per_frame_spikes"])
                 if term is not None:
-                    terms[name] = {"ops": term["ops"], "pj": term["pj"]}
-        total = network_pj + (pipeline["pj"] if pipeline else 0) + sum(t["pj"] for t in terms.values())
+                    counted[name] = {"ops": term["ops"], "pj": term["pj"]}
+        total = network_pj + (pipeline["pj"] if pipeline else 0) + sum(t["pj"] for t in counted.values())
         return {**ops, "memory_bits": bits, "network_pj": network_pj, "pipeline": pipeline,
-                "terms": terms, "pj": total}
+                "terms": counted, "pj": total}
 
 
-def frames_per_second(cfg):
+def frames_per_second(cfg: Config) -> float:
     return cfg["data"]["sample_rate"] / hop(cfg)
 
 
-def describe_cost(cost, cfg):
+def describe_cost(cost: Mapping[str, Any], cfg: Config) -> str:
     """The network's line: operations and estimated power when run live."""
     fps = frames_per_second(cfg)
     text = f"{cost['macs'] * fps / 1e6:.1f} M MACs/s"
@@ -263,9 +260,9 @@ def describe_cost(cost, cfg):
     return f"{text}; about {cost['network_pj'] * fps / 1e6:.0f} uW"
 
 
-def cost_lines(cost, cfg):
+def cost_lines(cost: Mapping[str, Any], cfg: Config) -> list[tuple[str, str]]:
     """[(label, text)] of a cost: the network, the STFT & features, each
-    registered term and the total, as operations and power when run live."""
+    extra term and the total, as operations and power when run live."""
     fps = frames_per_second(cfg)
     lines = [("network", describe_cost(cost, cfg))]
     if cost["pipeline"]:

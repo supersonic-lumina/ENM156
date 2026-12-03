@@ -1,6 +1,6 @@
 """
 Checks the whole-pipeline cost estimate of denoiser/snn/stats.py: the STFT
-and features around the network, the [energy] table, and registered cost
+and features around the network, the [energy] table, and extra cost
 terms, for every model type.
 
   .venv/bin/python tests/test_cost.py
@@ -17,7 +17,7 @@ from denoiser.config import ROOT, merge, read_toml  # noqa: E402
 from denoiser.model import make_model  # noqa: E402
 from denoiser.pipeline import features  # noqa: E402
 from denoiser.snn.stats import (ENERGY_PJ, PJ_PER_MAC, WEIGHT_BITS, CostMeter, cost_lines,  # noqa: E402
-                                macs_per_frame, pipeline_ops, register_cost_term, unregister_cost_term)
+                                macs_per_frame, pipeline_ops)
 
 
 def close(a, b):
@@ -101,31 +101,27 @@ def main():
     except SystemExit:
         checks["energy: not a number refused"] = True
 
-    # a registered cost term is printed and added to the total; it sees the spikes of a spiking model
+    # an extra cost term is printed and added to the total; it sees the spikes of a spiking model
     seen = {}
 
     def dummy(model, cfg, per_frame_spikes):
         seen[cfg["model"]["type"]] = per_frame_spikes
         return {"ops": 100, "pj": 7.0}
 
-    register_cost_term("dummy", dummy)
-    try:
-        for kind in ("mlp", "tcn", "snn"):
-            cfg = config(model={"type": kind})
-            meter = measured(make_model(cfg), cfg)
-            cost = meter.cost(cfg)
-            labels = [label for label, _ in cost_lines(cost, cfg)]
-            checks[f"{kind}: lines"] = labels == ["network", "STFT & features", "dummy", "total"]
-            checks[f"{kind}: dummy in total"] = close(cost["pj"], cost["network_pj"] + cost["pipeline"]["pj"] + 7.0)
-            checks[f"{kind}: same STFT & features"] = close(cost["pipeline"]["ops"], sum(parts.values()))
-        checks["term gets spikes of snn only"] = (seen["mlp"] is None and seen["tcn"] is None
-                                                  and len(seen["snn"]) == 2)
-    finally:
-        unregister_cost_term("dummy")
+    for kind in ("mlp", "tcn", "snn"):
+        cfg = config(model={"type": kind})
+        meter = measured(make_model(cfg), cfg)
+        cost = meter.cost(cfg, terms={"dummy": dummy})
+        labels = [label for label, _ in cost_lines(cost, cfg)]
+        checks[f"{kind}: lines"] = labels == ["network", "STFT & features", "dummy", "total"]
+        checks[f"{kind}: dummy in total"] = close(cost["pj"], cost["network_pj"] + cost["pipeline"]["pj"] + 7.0)
+        checks[f"{kind}: same STFT & features"] = close(cost["pipeline"]["ops"], sum(parts.values()))
+    checks["term gets spikes of snn only"] = (seen["mlp"] is None and seen["tcn"] is None
+                                              and len(seen["snn"]) == 2)
     cfg = config(model={"type": "snn"})
     meter = measured(make_model(cfg), cfg)
     cost = meter.cost(cfg)
-    checks["unregistered term is gone"] = "dummy" not in cost["terms"]
+    checks["no terms unless passed"] = cost["terms"] == {}
     # spiking network: neuron updates counted on their own; bias adds at the synop energy
     net = meter.model
     checks["snn neuron updates"] = cost["neuron_updates"] == (24 + 16 + net.n_out) * net.steps_per_frame
