@@ -1,8 +1,9 @@
 import argparse
 import re
 from pathlib import Path
-
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+
 
 
 # Matches numeric name=value pairs, including scientific notation.
@@ -38,13 +39,24 @@ def parse_log(log_path):
 
             epochs[epoch] = metrics
 
-            # print(f"epoch {epoch}: {metrics}")
-
     return epochs
 
 
 def plot_runs(runs, output=None):
     """Plot all metrics from all runs."""
+
+    # Assign a consistent colour to each run.
+    run_colors = {
+        run_name: f"C{i}"
+        for i, run_name in enumerate(runs)
+    }
+
+    # Create handles and labels for the shared legend
+    handles = [
+        Line2D([0], [0], color=color, label=name)
+        for name, color in run_colors.items()
+    ]
+    labels = list(run_colors.keys())
 
     # Find all metrics that appear in at least one run.
     all_metrics = set()
@@ -102,7 +114,7 @@ def plot_runs(runs, output=None):
                     y.append(epochs[epoch][metric])
 
             if x:
-                ax.plot(x, y, label=run_name)
+                ax.plot(x, y, label=run_name, color=run_colors[run_name])
 
         ax.set_title(metric)
         ax.set_xlabel("epoch")
@@ -112,9 +124,6 @@ def plot_runs(runs, output=None):
     # Hide unused subplots if the number of metrics is odd.
     for ax in axes[len(ordered_metrics):]:
         ax.set_visible(False)
-
-    # Create one shared legend for all subplots.
-    handles, labels = axes[0].get_legend_handles_labels()
 
     fig.legend(
         handles,
@@ -178,11 +187,10 @@ def load_runs(paths):
                 continue
 
             # Use the path relative to the current working directory as label.
-            # try:
-            #     name = run_dir.relative_to(Path.cwd()).as_posix()
-            # except ValueError:
-            #     name = run_dir.as_posix()
-            name = run_dir.name
+            try:
+                name = run_dir.relative_to(Path.cwd()).as_posix()
+            except ValueError:
+                name = run_dir.as_posix()
 
             runs[name] = epochs
             print(f"Loaded {len(epochs)} epochs from {log_path}")
