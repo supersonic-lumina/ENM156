@@ -132,8 +132,8 @@ operation, neuron update, FFT multiply-add, memory bit) are set in `[energy]`
 in config.toml. Their defaults are the usual 45 nm figures (Horowitz 2014):
 a convention for comparing networks with each other, not a measurement.
 Other code can add its own cost terms with
-`denoiser.snn.stats.register_cost_term(name, fn)`; they are printed and
-added to the total the same way.
+`CostMeter.cost(cfg, terms={name: fn})`; they are printed and added to the
+total the same way.
 
 ### Plotting
 
@@ -180,7 +180,7 @@ Or one at a time:
 .venv/bin/python tests/test_snn_neurons.py    # spiking neurons on hand-made inputs
 .venv/bin/python tests/test_snn_stream.py     # spiking network: live == offline == frame by frame
 .venv/bin/python tests/test_snn_stats.py      # operation counts against counts by hand
-.venv/bin/python tests/test_cost.py           # whole-pipeline cost, [energy], registered cost terms
+.venv/bin/python tests/test_cost.py           # whole-pipeline cost, [energy], extra cost terms
 .venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
 .venv/bin/python tests/test_metrics.py        # PESQ / STOI and the PESQ loss on made-up speech
 .venv/bin/python tests/test_scripts.py        # every script end to end on a tiny fake dataset (~1 min)
