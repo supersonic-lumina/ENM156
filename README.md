@@ -7,6 +7,8 @@ VoiceBank-DEMAND-16k: a frame-by-frame MLP, a TCN that also looks at
 the past half second, or a spiking network (SNN) that remembers the past in
 its neurons (`model.type`). Frames are causal by default, so the same model can
 run live (`denoiser/stream.py`) with a latency of one short window.
+How the spiking network works, and what each `[snn]` setting does, is
+explained in [docs/snn.md](docs/snn.md).
 
 ## Contents
  
@@ -91,7 +93,7 @@ folder are left out of it as comments, so someone else's file keeps your own pat
 ### Evaluation
 
 ```bash
-.venv/bin/python evaluate.py --model runs/default/model.pt  # PESQ / STOI on test clips
+.venv/bin/python evaluate.py --model runs/default/model.pt  # PESQ, STOI, CSIG/CBAK/COVL, SSNR on test clips
 .venv/bin/python compare_oracles.py --filterbank runs/filterbank/filterbank.pt
 ```
 
