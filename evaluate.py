@@ -29,7 +29,7 @@ import soundfile as sf
 from pesq import pesq, PesqError
 from pystoi import stoi
 
-from denoiser.config import add_config_args, get_device, load_config, resolve_path
+from denoiser.config import UNCHECKED, add_config_args, get_device, load_config, resolve_path
 from denoiser.data import load_pairs, split_files
 from denoiser.metrics import composite
 from denoiser.model import describe_model, load_checkpoint
@@ -249,7 +249,7 @@ def main() -> None:
 
     if args.model:
         device = get_device(cfg)
-        model, model_cfg = load_checkpoint(args.model, cfg, device)
+        model, model_cfg = load_checkpoint(args.model, cfg, device, checked=UNCHECKED not in args.set)
         print(f"Evaluating {args.model} on up to {args.num_clips} {args.split} clips"
               + (f", each {args.every}th" if args.every > 1 else "") + "...")
         print(f"  {describe_model(model_cfg)}")

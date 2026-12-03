@@ -6,7 +6,7 @@ Checks the settings files, without a dataset:
   - a value of the wrong type, outside its choices or limits is refused,
     naming where it came from
   - --unchecked-settings turns the refusals into warnings for one run
-  - a checkpoint with values SETTINGS doesn't allow loads, with a warning
+  - a checkpoint with values SETTINGS doesn't allow is refused, unless unchecked
   - a run's config.toml loads back to the same settings, except the machine
     and output settings, which it lists as comments instead
   - SETTINGS (denoiser/config.py) and config.toml list the same settings, and
@@ -137,17 +137,20 @@ def main() -> None:
             check(load_config(["train.epoch=5", UNCHECKED])["train"]["epoch"] == 5,
                   "UNCHECKED in load_config's list is the same as --unchecked-settings")
 
-        # a checkpoint holding a value SETTINGS doesn't allow (e.g. saved by an unchecked run) still loads
+        # a checkpoint holding a value SETTINGS doesn't allow: refused, unless --unchecked-settings
         cfg = parse(["--set", "model.hidden=[8]"])
         save_checkpoint(make_model(cfg), cfg, tmp / "model.pt")
         checkpoint = torch.load(tmp / "model.pt", weights_only=True)
         checkpoint["config"]["snn"]["init_gain"] = 0
         torch.save(checkpoint, tmp / "model.pt")
+        check("snn.init_gain must be greater than 0" in refusal(
+                  lambda: load_checkpoint(tmp / "model.pt", cfg, torch.device("cpu"))),
+              "a checkpoint with a value SETTINGS doesn't allow is refused")
         warnings = io.StringIO()
         with contextlib.redirect_stderr(warnings):
-            stopped = refusal(lambda: load_checkpoint(tmp / "model.pt", cfg, torch.device("cpu")))
+            stopped = refusal(lambda: load_checkpoint(tmp / "model.pt", cfg, torch.device("cpu"), checked=False))
         check(not stopped and "snn.init_gain must be greater than 0" in warnings.getvalue(),
-              "a checkpoint with a value SETTINGS doesn't allow loads, with a warning")
+              "with --unchecked-settings (checked=False) it loads, with a warning")
 
         # a run's config.toml: same settings back, minus machine and output settings
         cfg = parse(["--set", "train.epochs=3", "--set", "snn.hidden=[64, 32]", "--set", "model.type=\"snn\""])

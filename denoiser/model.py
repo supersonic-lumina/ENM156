@@ -3,10 +3,12 @@ remember the settings they were trained with."""
 import copy
 import math
 import sys
+from pathlib import Path
+from typing import Any
 
 import torch
 
-from .config import MODEL_SECTIONS, SETTINGS, check_value, merge, resolve_path
+from .config import MODEL_SECTIONS, SETTINGS, UNCHECKED, check_value, merge, resolve_path
 from .nets import MLP, TCN
 from .filterbank import describe_filterbank
 from .snn.nets import LIFNet
@@ -144,9 +146,12 @@ class LrSchedule:
         return lr
 
 
-def load_checkpoint(path, cfg, device):
+def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
+                    checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
     """Rebuilds the model from a checkpoint. Its stored settings replace the
-    stft/model settings of cfg; returns (model, cfg used)."""
+    stft/model settings of cfg; returns (model, cfg used). Stops if a stored
+    setting has a value SETTINGS doesn't allow, unless checked=False (scripts pass
+    UNCHECKED not in args.set: --unchecked-settings), which only warns."""
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     cfg = copy.deepcopy(cfg)
     if "state_dict" in checkpoint:
@@ -156,12 +161,13 @@ def load_checkpoint(path, cfg, device):
         stored["model"].setdefault("mag_input", False)
         stored["model"].setdefault("mask_bound", 0)
         stored["model"].setdefault("filterbank", "")  # saved before it could replace the STFT
-        # these settings skip load_config, so they're checked here; settings that no longer exist are
-        # left alone. Only a warning: the model was trained with them (a run with --unchecked-settings
-        # can save values SETTINGS doesn't allow), so refusing would make the checkpoint unusable
+        # these settings skip load_config, so they're checked here; settings that no longer exist are left alone
         problems = [problem for section, keys in stored.items() for key, value in keys.items()
                     if key in SETTINGS.get(section, {})
                     if (problem := check_value(f"{section}.{key}", value, SETTINGS[section][key]))]
+        if problems and checked:
+            raise SystemExit(f"{path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(problems)
+                             + f"\n(to load it anyway, run with {UNCHECKED})")
         if problems:
             print(f"Warning, {path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(problems),
                   file=sys.stderr)
@@ -174,14 +180,16 @@ def load_checkpoint(path, cfg, device):
     return model.to(device), cfg
 
 
-def initial_model(cfg, device, path):
+def initial_model(cfg: dict[str, Any], device: torch.device, path: str,
+                  checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
     """The model a training run starts from: a fresh one if path is "", else
     that checkpoint, whose stft/model settings then replace cfg's (the
-    features have to match the ones it was trained on). Returns (model, cfg)."""
+    features have to match the ones it was trained on). Returns (model, cfg).
+    `checked` as in load_checkpoint."""
     if not path:
         return make_model(cfg).to(device), cfg
     print(f"Starting from {path} (its stft/model settings replace the configured ones)")
-    return load_checkpoint(resolve_path(path), cfg, device)
+    return load_checkpoint(resolve_path(path), cfg, device, checked)
 
 
 def legacy_settings(state, cfg):

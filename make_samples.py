@@ -10,7 +10,7 @@ import argparse
 import shutil
 from pathlib import Path
 
-from denoiser.config import add_config_args, get_device, load_config
+from denoiser.config import UNCHECKED, add_config_args, get_device, load_config
 from denoiser.data import sample_ladder
 from denoiser.model import load_checkpoint
 from denoiser.pipeline import save_samples
@@ -25,7 +25,7 @@ def main():
     device = get_device(cfg)
     clips = sample_ladder(cfg)
     for path in args.models:
-        model, model_cfg = load_checkpoint(path, cfg, device)
+        model, model_cfg = load_checkpoint(path, cfg, device, checked=UNCHECKED not in args.set)
         out_dir = Path(path).parent
         shutil.rmtree(out_dir / "samples", ignore_errors=True)  # the old ones had other names
         save_samples(model, clips, model_cfg, device, out_dir)
