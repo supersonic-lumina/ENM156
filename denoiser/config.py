@@ -254,9 +254,10 @@ def _did_you_mean(name: str, known: Sequence[str], form: str = "{}") -> str:
     return f"; did you mean {form.format(close[0])}?" if close else ""
 
 
-def check_keys(layer: dict[str, object], source: str) -> list[str]:
-    """What in `layer` (the settings of one file or --set item) isn't a setting in
-    SETTINGS, each with where it came from and the closest real name, if any."""
+def check_layer(layer: dict[str, object], source: str) -> list[str]:
+    """What is wrong in `layer`, the settings of one file or --set item, each with
+    where it came from: a setting that isn't in SETTINGS (with the closest real
+    name, if any), or a value that SETTINGS doesn't allow for it."""
     paths = [f"{section}.{key}" for section, keys in SETTINGS.items() for key in keys]
     problems = []
     for section, keys in layer.items():
@@ -272,6 +273,8 @@ def check_keys(layer: dict[str, object], source: str) -> list[str]:
                     problems.append(f"unknown setting {path} (from {source})" + _did_you_mean(path, paths))
                 elif isinstance(value, dict):
                     problems.append(f"{path} is a single setting, not a [section] (from {source})")
+                elif problem := check_value(path, value, SETTINGS[section][key]):
+                    problems.append(f"{problem} (from {source})")
     return problems
 
 
@@ -300,12 +303,13 @@ def read_toml(path: Path) -> dict[str, object]:
 def load_config(overrides: Sequence[str] = ()) -> dict[str, object]:
     """The settings: config.toml, config.local.toml, then `overrides` in order:
     --set items ("section.key=value") and --config files ("@" + path).
-    Stops, listing every problem, if any of them names a setting that doesn't exist."""
+    Stops, listing every problem, if any of them names a setting that doesn't exist
+    or gives one a value it can't have (see SETTINGS)."""
     global_cfg = read_toml(GLOBAL_CONFIG)
-    problems = check_keys(global_cfg, GLOBAL_CONFIG.name)
+    problems = check_layer(global_cfg, GLOBAL_CONFIG.name)
     if LOCAL_CONFIG.exists():
         local_cfg = read_toml(LOCAL_CONFIG)
-        problems += check_keys(local_cfg, LOCAL_CONFIG.name)
+        problems += check_layer(local_cfg, LOCAL_CONFIG.name)
         merge(global_cfg, local_cfg)
     for item in overrides:
         if item.startswith(CONFIG_FILE_MARK):
@@ -318,7 +322,7 @@ def load_config(overrides: Sequence[str] = ()) -> dict[str, object]:
             layer, source = read_toml(path), f"--config {file}"
         else:
             layer, source = parse_set(item), f"--set {item}"
-        problems += check_keys(layer, source)
+        problems += check_layer(layer, source)
         merge(global_cfg, layer)
     if problems:
         raise SystemExit("Problems with the settings:\n  " + "\n  ".join(problems))

@@ -3,6 +3,8 @@ Checks the settings files, without a dataset:
   - --config and --set apply in the order given; a missing file is an error
   - an unknown setting or section is refused, naming where it came from and
     suggesting the closest real name
+  - a value of the wrong type, outside its choices or limits is refused,
+    naming where it came from
   - a run's config.toml loads back to the same settings, except the machine
     and output settings, which it lists as comments instead
   - SETTINGS (denoiser/config.py) and config.toml list the same settings, and
@@ -87,6 +89,32 @@ def main() -> None:
         message = refusal(lambda: parse(["--set", "train.epoch=5", "--set", "stft.hopp=64"]))
         check("train.epoch" in message and "stft.hopp" in message, "every unknown setting is listed at once")
         check(parse(["--set", "train.epochs=5"])["train"]["epochs"] == 5, "a valid --set still works")
+
+        # values SETTINGS doesn't allow are refused, naming where they came from
+        message = refusal(lambda: parse(["--set", "train.epochs=ten"]))
+        check("train.epochs must be int, got 'ten' (str) (from --set train.epochs=ten)" in message,
+              "a value of the wrong type is refused")
+        check("must be int" in refusal(lambda: parse(["--set", "train.epochs=true"])),
+              "true/false is refused for a number")
+        check("must be bool" in refusal(lambda: parse(["--set", "stft.causal=1"])),
+              "a number is refused for true/false")
+        check(parse(["--set", "train.lr=1"])["train"]["lr"] == 1, "a whole number is accepted for a float")
+        check("must be one of 'mlp', 'tcn', 'snn'" in refusal(lambda: parse(["--set", "model.type=rnn"])),
+              "a value outside the choices is refused, listing them")
+        check("must be at most 1" in refusal(lambda: parse(["--set", "train.clean_share=1.5"])),
+              "a value above its maximum is refused")
+        check("must be at least 1" in refusal(lambda: parse(["--set", "model.hidden=[256, 0]"])),
+              "a list element below its minimum is refused")
+        check("model.hidden[1] must be int" in refusal(lambda: parse(["--set", "model.hidden=[256, 1.5]"])),
+              "a list element of the wrong type is refused")
+        check("between 0 and 1" in refusal(lambda: parse(["--set", "snn.decay=0"])),
+              "a value its check function refuses is refused")
+        check(parse(["--set", "filterbank.max_train=\"\""])["filterbank"]["max_train"] == "",
+              "\"\" is accepted where a setting allows it")
+        bad_value = tmp / "bad_value.toml"
+        bad_value.write_text("[train]\nbatch_size = 0\n")
+        check(f"(from --config {bad_value})" in refusal(lambda: parse(["--config", str(bad_value)])),
+              "a bad value in a --config file is refused, naming the file")
 
         # a run's config.toml: same settings back, minus machine and output settings
         cfg = parse(["--set", "train.epochs=3", "--set", "snn.hidden=[64, 32]", "--set", "model.type=\"snn\""])
