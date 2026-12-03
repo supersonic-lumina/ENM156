@@ -19,12 +19,14 @@ import os
 import shlex
 import sys
 import tomllib
-import torch
-from dataclasses import dataclass
-from typing import Any
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
+
+import torch
+
 
 @dataclass(frozen=True, slots=True)
 class Setting:
@@ -229,6 +231,7 @@ GLOBAL_CONFIG = ROOT / "config.toml"
 LOCAL_CONFIG = ROOT / "config.local.toml"
 MODEL_SECTIONS = ("stft", "model", "tcn", "snn")  # what a checkpoint stores: needed to rebuild the model
 
+
 def merge(base, overrides):
     for key, value in overrides.items():
         if isinstance(value, dict) and isinstance(base.get(key), dict):
@@ -294,12 +297,12 @@ def load_config(overrides: Sequence[str] = ()) -> dict[str, object]:
     --set items ("section.key=value") and --config files ("@" + path).
     Stops, listing every problem, if any of them names a setting that doesn't exist
     or gives one a value it can't have (see SETTINGS)."""
-    global_cfg = read_toml(GLOBAL_CONFIG)
-    problems = check_layer(global_cfg, GLOBAL_CONFIG.name)
+    cfg = read_toml(GLOBAL_CONFIG)
+    problems = check_layer(cfg, GLOBAL_CONFIG.name)
     if LOCAL_CONFIG.exists():
         local_cfg = read_toml(LOCAL_CONFIG)
         problems += check_layer(local_cfg, LOCAL_CONFIG.name)
-        merge(global_cfg, local_cfg)
+        merge(cfg, local_cfg)
     for item in overrides:
         if item.startswith(CONFIG_FILE_MARK):
             file = item[len(CONFIG_FILE_MARK):].strip()
@@ -312,10 +315,10 @@ def load_config(overrides: Sequence[str] = ()) -> dict[str, object]:
         else:
             layer, source = parse_set(item), f"--set {item}"
         problems += check_layer(layer, source)
-        merge(global_cfg, layer)
+        merge(cfg, layer)
     if problems:
         raise SystemExit("Problems with the settings:\n  " + "\n  ".join(problems))
-    return global_cfg
+    return cfg
 
 
 def add_config_args(ap):
