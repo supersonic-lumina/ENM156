@@ -278,7 +278,6 @@ def main() -> None:
     args = ap.parse_args()
     cfg = load_config(args.set)
 
-
     if args.model:
         device = get_device(cfg)
         model, model_cfg = load_checkpoint(args.model, cfg, device, checked=UNCHECKED not in args.set)
