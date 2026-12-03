@@ -1,4 +1,6 @@
 """
+DEPRECATED: will be removed; use train_pesq.py (see README.md, Training).
+
 Trains the speech denoiser on VoiceBank-DEMAND-16k with MSE on frames.
 Each training example is a crop of train.crop_frames consecutive frames
 from one clip, plus the earlier frames the model looks back at (its
@@ -11,6 +13,7 @@ denoiser/pipeline.py); personal settings go in config.local.toml.
   .venv/bin/python train.py --set model.type=tcn --set train.crop_frames=200
 """
 import argparse
+import sys
 
 import torch
 
@@ -51,10 +54,10 @@ def evaluate_loss(model, waves, cfg, device):
 
 def main():
     print("DEPRECATED: train.py will be removed. Use train_pesq.py instead, which trains the same models\n"
-        "on whole clips. For MSE-only training like train.py's:\n"
-        "  .venv/bin/python train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0\n"
-        "To continue from a checkpoint, use --set pesq.init_from=runs/<run>/model.pt instead of train.init_from.")
-  
+          "on pieces of pesq.crop_seconds of audio instead of frame crops. For MSE-only training like train.py's:\n"
+          "  .venv/bin/python train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0\n"
+          "To continue from a checkpoint, use --set pesq.init_from=runs/<run>/model.pt instead of train.init_from.", file=sys.stderr)
+
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     add_config_args(ap)
