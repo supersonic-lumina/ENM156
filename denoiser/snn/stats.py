@@ -26,6 +26,16 @@ them in the [energy] section of config.toml):
                  Counted for every neuron of the spiking layers and of the
                  readout layer, every time step. A conventional network's
                  activations are not counted, as before.
+  bias add       a bias added on its own, at the synop energy (an addition).
+                 A bias that starts a sum of MACs is free, as one more MAC
+                 would be: a conventional network's biases and the first
+                 spiking layer's (fed by the input frame) are not counted.
+                 Layers fed by spikes have no such sum: their bias is added
+                 to each neuron every time step, also when no spike arrives
+                 (as on neuromorphic chips such as Loihi 2). The readout's
+                 output bias is added once per frame. Batch normalisation
+                 folds into the bias when deployed, so it costs nothing more.
+                 Biases are not counted as memory reads.
   fft_mac        one real multiply-add of the signal processing around the
                  network: the FFTs, windows, features, applying the output.
                  Other elementary operations there (sqrt, log1p, pow, tanh,
@@ -37,7 +47,8 @@ them in the [energy] section of config.toml):
 The defaults are the usual estimate for 45 nm chips (Horowitz 2014, 32-bit
 float: 3.7 pJ multiply + 0.9 pJ add = 4.6 pJ per multiply-add, 0.9 pJ per
 add) and give the network the same energy this module estimated before
-neuron updates were counted on their own. They are a convention for
+neuron updates were counted on their own, plus a spiking network's bias
+adds, which it left out. They are a convention for
 comparing networks with each other, not a measurement of any hardware.
 
 Extending: register_cost_term(name, fn) adds a cost term without editing
@@ -177,12 +188,12 @@ class CostMeter:
 
     def network_ops(self):
         """The network's operations per frame: {"macs", "neuron_updates",
-        "synops", "weights_read", "rates" (spikes per neuron per time step,
+        "synops", "bias_adds", "weights_read", "rates" (spikes per neuron per time step,
         per layer), "per_frame_spikes" (per layer; None if not spiking)}."""
         model = self.model
         if not isinstance(model, SpikingModel):
             macs = macs_per_frame(model)
-            return {"macs": macs, "neuron_updates": 0, "synops": 0, "weights_read": macs,
+            return {"macs": macs, "neuron_updates": 0, "synops": 0, "bias_adds": 0, "weights_read": macs,
                     "rates": [], "per_frame_spikes": None}
         if not self.frames:
             raise ValueError("no forward pass to count spikes from yet")
@@ -196,7 +207,12 @@ class CostMeter:
         synops = spike_synops
         if model.skip:  # the current passed on to the next layer: one addition per neuron and time step
             synops += steps * sum(h for i, h in enumerate(model.hidden) if model.has_skip(i))
-        return {"macs": macs, "neuron_updates": neuron_updates, "synops": synops,
+        # biases: the layers fed by spikes add theirs every time step, spike or not (batch norm folds
+        # into it when deployed), the readout's output bias once per frame; the first layer's starts
+        # its sum of MACs, which is free (as for conventional networks)
+        bias_adds = model.n_out + steps * sum(h for h, layer in zip(model.hidden[1:], model.inputs[1:])
+                                              if layer.bias is not None)
+        return {"macs": macs, "neuron_updates": neuron_updates, "synops": synops, "bias_adds": bias_adds,
                 "weights_read": macs + spike_synops,
                 "rates": [s / (h * steps) for s, h in zip(per_frame, model.hidden)],
                 "per_frame_spikes": per_frame}
@@ -214,7 +230,7 @@ class CostMeter:
         pj = energy_table(cfg)
         bits = ops["weights_read"] * WEIGHT_BITS
         network_pj = (ops["macs"] * pj["mac"] + ops["neuron_updates"] * pj["neuron_update"]
-                      + ops["synops"] * pj["synop"] + bits * pj["memory_bit"])
+                      + (ops["synops"] + ops["bias_adds"]) * pj["synop"] + bits * pj["memory_bit"])
         pipeline, terms = None, {}
         if cfg is not None:
             parts = pipeline_ops(cfg)
@@ -242,6 +258,8 @@ def describe_cost(cost, cfg):
     if cost["rates"]:
         rates = ", ".join(f"{r:.3f}" for r in cost["rates"])
         text += f" + {cost['synops'] * fps / 1e6:.2f} M synops/s (spikes per neuron per step: {rates})"
+    if cost["bias_adds"]:
+        text += f" + {cost['bias_adds'] * fps / 1e6:.2f} M bias adds/s"
     return f"{text}; about {cost['network_pj'] * fps / 1e6:.0f} uW"
 
 

@@ -54,8 +54,13 @@ def main():
         checks[f"{steps} step(s): synops"] = close(cost["synops"], synops)
         checks[f"{steps} step(s): rates"] = (close(cost["rates"][0], spikes[0] / (frames * steps * 8))
                                              and close(cost["rates"][1], spikes[1] / (frames * steps * 6)))
-        # the same energy as when neuron updates were counted as MACs
-        checks[f"{steps} step(s): energy"] = close(cost["pj"], (10 * 8 + steps * 18) * PJ_PER_MAC + synops * PJ_PER_SYNOP)
+        # biases: the output (4) once per frame, layer 2 (fed by spikes, 6) every step; layer 1's
+        # starts its MACs, so it is free
+        bias_adds = 4 + steps * 6
+        checks[f"{steps} step(s): bias adds"] = cost["bias_adds"] == bias_adds
+        # neuron updates at the MAC's energy, synops and bias adds at the synop's
+        checks[f"{steps} step(s): energy"] = close(cost["pj"], (10 * 8 + steps * 18) * PJ_PER_MAC
+                                                   + (synops + bias_adds) * PJ_PER_SYNOP)
         # the rate the loss sees is the mean over all neurons of the last pass
         total = sum(net.stats["spikes"]) / (net.stats["frames"] * steps * 14)
         checks[f"{steps} step(s): spike_rate"] = close(net.spike_rate.item(), total)
