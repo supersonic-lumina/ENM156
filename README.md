@@ -98,13 +98,17 @@ folder are left out of it as comments, so someone else's file keeps your own pat
 
 With `--model`, `evaluate.py` also estimates what the denoiser would cost to
 run live, from operation counts per frame (`denoiser/snn/stats.py`), for every
-model type:
+model type. With the defaults in config.toml (an MLP, so the numbers don't
+depend on the clips):
 
 ```
-  cost, network:         6.7 M MACs/s + 0.17 M neuron updates/s + 0.57 M synops/s (spikes per neuron per step: ...); about 32 uW
-  cost, STFT & features: 3.85 M ops/s (analysis 3.10, features 0.48, output 0.03, synthesis 0.25); about 18 uW
-  cost, total:           about 50 uW (...)
+  cost, network:         295.6 M MACs/s; about 1360 uW
+  cost, STFT & features: 2.16 M ops/s (analysis 0.64, features 0.22, output 0.58, synthesis 0.72); about 10 uW
+  cost, total:           about 1369 uW (...)
 ```
+
+A spiking network (`model.type = "snn"`) also shows neuron updates, synops
+with its spike rates, and bias adds on the network line.
 
 `network` is the model alone, the number older logs show. `STFT & features`
 is everything around it: the STFT (window and real FFT, also of the long
