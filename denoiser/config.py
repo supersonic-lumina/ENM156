@@ -13,17 +13,18 @@ Every training run writes the settings it used to config.toml in its output
 folder (save_run_config), and its log starts with the exact command, so a run
 can be repeated or shared with --config runs/<run>/config.toml.
 """
+import argparse
 import difflib
 import json
 import os
 import shlex
 import sys
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import torch
 
@@ -40,7 +41,7 @@ class Setting:
       check    a function that may check other rules"""
     kind: type | tuple[type, ...]
     item: type | None = None
-    choices: tuple | None = None
+    choices: tuple[object, ...] | None = None
     minimum: float | None = None
     maximum: float | None = None
     check: Callable[[Any], str | None] | None = None
@@ -232,7 +233,8 @@ LOCAL_CONFIG = ROOT / "config.local.toml"
 MODEL_SECTIONS = ("stft", "model", "tcn", "snn")  # what a checkpoint stores: needed to rebuild the model
 
 
-def merge(base, overrides):
+def merge(base: dict[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
+    """Overrides `base` with `overrides` in place, section by section, and returns it."""
     for key, value in overrides.items():
         if isinstance(value, dict) and isinstance(base.get(key), dict):
             merge(base[key], value)
@@ -246,7 +248,7 @@ def _did_you_mean(name: str, known: Sequence[str], form: str = "{}") -> str:
     return f"; did you mean {form.format(close[0])}?" if close else ""
 
 
-def check_layer(layer: dict[str, object], source: str) -> list[str]:
+def check_layer(layer: Mapping[str, Any], source: str) -> list[str]:
     """What is wrong in `layer`, the settings of one file or --set item, each with
     where it came from: a setting that isn't in SETTINGS (with the closest real
     name, if any), or a value that SETTINGS doesn't allow for it."""
@@ -270,7 +272,7 @@ def check_layer(layer: dict[str, object], source: str) -> list[str]:
     return problems
 
 
-def parse_set(item):
+def parse_set(item: str) -> dict[str, dict[str, Any]]:
     """'train.epochs=5' -> {'train': {'epochs': 5}}. Values are read as TOML
     (numbers, true/false, lists), anything else as a plain string."""
     key, _, value = item.partition("=")
@@ -287,12 +289,12 @@ def parse_set(item):
 CONFIG_FILE_MARK = "@"  # how --config files are told apart from --set items in the same list
 
 
-def read_toml(path: Path) -> dict[str, object]:
+def read_toml(path: Path) -> dict[str, Any]:
     with open(path, "rb") as f:
         return tomllib.load(f)
 
 
-def load_config(overrides: Sequence[str] = ()) -> dict[str, object]:
+def load_config(overrides: Sequence[str] = ()) -> dict[str, Any]:
     """The settings: config.toml, config.local.toml, then `overrides` in order:
     --set items ("section.key=value") and --config files ("@" + path).
     Stops, listing every problem, if any of them names a setting that doesn't exist
@@ -321,7 +323,7 @@ def load_config(overrides: Sequence[str] = ()) -> dict[str, object]:
     return cfg
 
 
-def add_config_args(ap):
+def add_config_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--set", action="append", default=[], metavar="SECTION.KEY=VALUE",
                     help="Override a setting for this run, e.g. --set train.epochs=5 (repeatable).")
     ap.add_argument("--config", action="append", dest="set", metavar="FILE",
@@ -331,13 +333,13 @@ def add_config_args(ap):
 
 
 # Machine-specific settings (paths, GPU), saved only as comments in a run's config.toml.
-MACHINE_SETTINGS = {
+MACHINE_SETTINGS: dict[str, tuple[str, ...]] = {
     "data": ("voicebank_dir", "train_dir", "val_dir", "test_dir", "audio_cache",
              "device", "audio_device", "vram_fraction"),
     "mix": ("vctk_dir", "demand_dir", "voicebank_logs"),
 }
 # Also saved only as comments, so loading a run's settings can't overwrite that run.
-OUTPUT_SETTINGS = {"train": ("output_dir",), "filterbank": ("output_dir",)}
+OUTPUT_SETTINGS: dict[str, tuple[str, ...]] = {"train": ("output_dir",), "filterbank": ("output_dir",)}
 
 
 def toml_value(value: object) -> str:
@@ -352,7 +354,7 @@ def toml_value(value: object) -> str:
     raise TypeError(f"can't write {value!r} ({type(value).__name__}) as a TOML value")
 
 
-def save_run_config(cfg: dict[str, object], path: Path) -> None:
+def save_run_config(cfg: Mapping[str, Any], path: Path) -> None:
     """Writes the settings of a run to `path` as TOML that --config can load:
     every section and key, except the machine and output settings above,
     which are listed as comments instead."""
@@ -397,33 +399,35 @@ def command_line() -> str:
     return shlex.join([Path(sys.executable).name, *sys.argv])
 
 
-def print_config(cfg, sections):
+def print_config(cfg: Mapping[str, Any], sections: Sequence[str]) -> None:
     for section in sections:
         print(f"  [{section}] " + json.dumps(cfg[section])[1:-1])
 
 
-def resolve_path(path):
+def resolve_path(path: str | Path) -> Path:
     path = Path(path)
     return path if path.is_absolute() else ROOT / path
 
 
 class _Tee:
-    def __init__(self, stream, file):
+    """Writes to a stream (stdout, stderr) and a log file at once."""
+
+    def __init__(self, stream: TextIO, file: TextIO) -> None:
         self.stream, self.file = stream, file
 
-    def write(self, text):
+    def write(self, text: str) -> None:
         self.stream.write(text)
         self.file.write(text)
 
-    def flush(self):
+    def flush(self) -> None:
         self.stream.flush()
         self.file.flush()
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self.stream, name)
 
 
-def log_output(path, init_from=""):
+def log_output(path: str | Path, init_from: str = "") -> None:
     """Copy everything printed from here on (stdout and stderr) to path,
     replacing an older log there, like model.pt is replaced. The log starts
     with the command the run was started with. A run that
@@ -449,7 +453,7 @@ def log_output(path, init_from=""):
         print(f"Couldn't add the log of {init_from}'s run ({problem}); this log starts here")
 
 
-def get_device(cfg, key="device"):
+def get_device(cfg: Mapping[str, Any], key: str = "device") -> torch.device:
     """The torch device data.<key> names. A GPU is capped at data.vram_fraction
     of its memory, so going over it is an out-of-memory error instead of the
     driver moving memory out to RAM, which stalls the GPU and the desktop.
@@ -467,5 +471,5 @@ def get_device(cfg, key="device"):
     return device
 
 
-def describe_device(device):
+def describe_device(device: torch.device) -> str:
     return f"{device}" + (f" ({torch.cuda.get_device_name(device)})" if device.type == "cuda" else "")
