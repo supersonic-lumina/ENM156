@@ -126,11 +126,12 @@ def main():
     meter = measured(make_model(cfg), cfg)
     cost = meter.cost(cfg)
     checks["unregistered term is gone"] = "dummy" not in cost["terms"]
-    # spiking network: neuron updates counted on their own, the energy as before (updates at the MAC's energy)
+    # spiking network: neuron updates counted on their own; bias adds at the synop energy
     net = meter.model
     checks["snn neuron updates"] = cost["neuron_updates"] == (24 + 16 + net.n_out) * net.steps_per_frame
-    checks["snn energy as before"] = close(cost["network_pj"], (cost["macs"] + cost["neuron_updates"]) * 4.6
-                                           + cost["synops"] * 0.9)
+    checks["snn bias adds"] = cost["bias_adds"] == net.n_out + 16 * net.steps_per_frame
+    checks["snn energy"] = close(cost["network_pj"], (cost["macs"] + cost["neuron_updates"]) * 4.6
+                                 + (cost["synops"] + cost["bias_adds"]) * 0.9)
 
     for label, text in cost_lines(cost, cfg):
         print(f"     {label}: {text}")
