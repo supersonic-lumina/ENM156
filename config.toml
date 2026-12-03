@@ -53,8 +53,7 @@ dilations = [1, 2, 4, 8, 16, 32] # one residual block each; sees 1 + (kernel - 1
 # the next layer, then a readout layer that doesn't spike. One time step per frame unless steps_per_frame > 1
 hidden = [256, 256, 256] # neurons of each spiking layer
 recurrent = false # each layer also gets its own spikes of the step before
-decay = 0.5 # share of a neuron's membrane potential kept per time step, at the start; between 0 and 1,
-            # not 0 or 1 themselves: close to 0 = almost no memory, close to 1 = long memory
+decay = 0.5 # share of a neuron's membrane potential kept per time step, at the start; 0..1, 0 = no memory
 readout_decay = 0.5 # the same for the readout layer: higher = smoother output over time
 learn_decay = true # every neuron learns its own decay
 threshold = 1.0 # membrane potential at which a neuron spikes

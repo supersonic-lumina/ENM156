@@ -89,10 +89,6 @@ def positive(value: float) -> str | None:
     return None if value > 0 else "must be greater than 0"
 
 
-def between_0_and_1(value: float) -> str | None:
-    return None if 0 < value < 1 else "must be between 0 and 1, exclusively"
-
-
 def blank_or_count(value: int | str) -> str | None:
     """For a clip count where "" means all, like 0 does."""
     return None if value == "" or isinstance(value, int) else 'must be a number or ""'
@@ -141,8 +137,8 @@ SETTINGS: dict[str, dict[str, Setting]] = {
     "snn": {
         "hidden": Setting(list, item=int, minimum=1),
         "recurrent": Setting(bool),
-        "decay": Setting(float, check=between_0_and_1),  # stored as log(decay / (1 - decay))
-        "readout_decay": Setting(float, check=between_0_and_1),
+        "decay": Setting(float, minimum=0, maximum=1),  # the neurons clamp it to 0.0001..0.9999
+        "readout_decay": Setting(float, minimum=0, maximum=1),
         "learn_decay": Setting(bool),
         "threshold": Setting(float, check=positive),
         "surrogate_slope": Setting(float, check=positive),

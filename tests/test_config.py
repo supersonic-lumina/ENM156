@@ -107,7 +107,7 @@ def main() -> None:
               "a list element below its minimum is refused")
         check("model.hidden[1] must be int" in refusal(lambda: parse(["--set", "model.hidden=[256, 1.5]"])),
               "a list element of the wrong type is refused")
-        check("between 0 and 1" in refusal(lambda: parse(["--set", "snn.decay=0"])),
+        check("train.lr must be greater than 0" in refusal(lambda: parse(["--set", "train.lr=0"])),
               "a value its check function refuses is refused")
         check(parse(["--set", "filterbank.max_train=\"\""])["filterbank"]["max_train"] == "",
               "\"\" is accepted where a setting allows it")
