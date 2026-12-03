@@ -15,10 +15,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from evaluate import add_improvement, compute_si_sdr, evaluate_model  # noqa: E402
 
-failures = []
+failures: list[str] = []
 
 
-def check(ok, description):
+def check(ok: bool, description: str) -> None:
     print(f"{'ok  ' if ok else 'FAIL'} {description}")
     if not ok:
         failures.append(description)
