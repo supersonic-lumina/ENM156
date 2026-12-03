@@ -1,5 +1,5 @@
 """
-Quality of the speech denoiser: PESQ, STOI and ESTOI, and the composite
+Quality of the speech denoiser: SI-SDR, PESQ, STOI and ESTOI, and the composite
 measures VoiceBank-DEMAND papers report (CSIG, CBAK, COVL and segmental SNR,
 see denoiser/metrics.py). Scores the noisy input and the denoised output
 against the clean reference, so the improvement the model brings is visible
@@ -60,11 +60,11 @@ def compute_pesq(clean: Wave, est: Wave, sr: int = SAMPLE_RATE, mode: str = "wb"
         return math.nan
 
 
-METRICS = ("pesq", "stoi", "estoi", "csig", "cbak", "covl", "ssnr", "sisnr")
+METRICS = ("si_sdr", "pesq", "stoi", "estoi", "csig", "cbak", "covl", "ssnr")
 
 
-def compute_sisnr(clean: Wave, est: Wave) -> float:
-    """Scale-invariant SNR in dB (Le Roux et al. 2019), both signals with their mean removed."""
+def compute_si_sdr(clean: Wave, est: Wave) -> float:
+    """Scale-invariant SDR in dB (Le Roux et al. 2019), both signals with their mean removed."""
     length = min(len(clean), len(est))
     c = clean[:length] - clean[:length].mean()
     e = est[:length] - est[:length].mean()
@@ -77,16 +77,15 @@ def compute_sisnr(clean: Wave, est: Wave) -> float:
     target_energy = np.dot(target, target)
     error_energy = np.dot(e - target, e - target)
     if target_energy == 0:
-        # Numerical floor for an estimate with no component aligned with the reference.
-        return -120.0
-    return float(10 * np.log10((target_energy + eps * target_energy) / (error_energy + eps * target_energy)))
+        return float(10 * np.log10(eps))
+    return float(10 * np.log10(target_energy / (error_energy + eps * target_energy)))
 
 
 def score_pair(clean: Wave, est: Wave, sr: int = SAMPLE_RATE) -> Scores:
     """Every measure in METRICS, of `est` against the reference `clean`."""
     pesq_wb = compute_pesq(clean, est, sr)
     return {
-        "sisnr": compute_sisnr(clean, est),
+        "si_sdr": compute_si_sdr(clean, est),
         "pesq": pesq_wb,
         "stoi": compute_stoi(clean, est, sr),
         "estoi": compute_stoi(clean, est, sr, extended=True),
@@ -136,7 +135,7 @@ def evaluate_estimates(
             }
             for clean, estimates in items
         ]
-        return mean_scores(by_name(resolved(rows)))
+        return mean_scores(by_name(add_improvement(resolved(rows))))
 
 
 def by_name(rows: list[dict[str, Scores]]) -> dict[str, list[Scores]]:
@@ -185,12 +184,17 @@ def load_samples_dir(samples_dir: str | Path) -> Iterator[tuple[Wave, Wave, Wave
         denoised, _ = sf.read(str(d / "denoised.wav"), dtype="float32")
         yield clean, noisy, denoised
 
-def compute_si_snri(rows):
-    improvements = [
-        row["denoised"]["sisnr"] - row["noisy"]["sisnr"]
-        for row in rows
-    ]
-    return float(np.nanmean(improvements))
+
+def add_improvement(rows: list[dict[str, Scores]]) -> list[dict[str, Scores]]:
+    """Calculate the improvement over noisy input for each clip."""
+    for row in rows:
+        if "noisy" in row and "denoised" in row:
+            row["improvement"] = {
+                metric: row["denoised"][metric] - row["noisy"][metric]
+                for metric in row["denoised"]
+            }
+    return rows
+
 
 def evaluate_model(
     denoise_fn: Callable[[Wave], Wave],
@@ -198,7 +202,7 @@ def evaluate_model(
     cached: Sequence[dict[str, Scores]] = (),
     after_noisy: Callable[[], None] = lambda: None,
     workers: int | None = None,
-) -> tuple[dict[str, Scores], list[dict[str, Scores]], float]:
+) -> tuple[dict[str, Scores], list[dict[str, Scores]]]:
     """Also runs the clean clip through the model ("clean->model"), which
     shows how much the model distorts speech that has no noise to remove.
     cached: per-clip {"clean", "noisy"} scores from an earlier run, used for
@@ -221,7 +225,6 @@ def evaluate_model(
             rows.append(row)
         resolved_rows = resolved(rows)
 
-    mean_improvement = compute_si_snri(resolved_rows)
     fixed = [
         {
             "clean": row["clean"],
@@ -229,7 +232,7 @@ def evaluate_model(
         }
         for row in resolved_rows
     ]
-    return mean_scores(by_name(resolved_rows)), fixed, mean_improvement
+    return mean_scores(by_name(add_improvement(resolved_rows))), fixed
 
 
 def cache_key(files: Sequence[Path], sample_rate: int) -> list:
@@ -275,7 +278,6 @@ def main() -> None:
     args = ap.parse_args()
     cfg = load_config(args.set)
 
-    si_snri = None
 
     if args.model:
         device = get_device(cfg)
@@ -289,7 +291,7 @@ def main() -> None:
             CACHE_PATH.replace(".json", f"_{args.split}_{args.every}.json")
         cached = load_cache(key, cache)
         meter = CostMeter(model)  # counts a spiking model's spikes on the noisy clips
-        results, fixed, si_sdri = evaluate_model(lambda wav: denoise(model, wav, model_cfg, device),
+        results, fixed = evaluate_model(lambda wav: denoise(model, wav, model_cfg, device),
                                         load_pairs(files, args.num_clips, sr, every=args.every), cached, meter.add,
                                         args.workers)
         if len(fixed) > len(cached):
@@ -300,8 +302,6 @@ def main() -> None:
         print(f"Evaluating samples in {samples_dir}...")
         results = evaluate_triples(load_samples_dir(samples_dir), workers=args.workers)
     print_results(results)
-    if si_sdri is not None:
-        print(f"\nSI-SNRi: {si_sdri:.3f} dB")
 
 
 if __name__ == "__main__":
