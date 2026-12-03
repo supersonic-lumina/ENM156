@@ -225,7 +225,6 @@ def evaluate_model(
             row["clean->model"] = pool.submit(score_pair, clean, denoise_fn(clean))
             rows.append(row)
         resolved_rows = resolved(rows)
-
     fixed = [
         {
             "clean": row["clean"],
