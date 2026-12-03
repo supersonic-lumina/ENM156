@@ -1,8 +1,6 @@
 import argparse
 import re
 from pathlib import Path
-import matplotlib.pyplot as plt
-from matplotlib.lines import Line2D
 
 
 
@@ -14,14 +12,24 @@ VALUE_PATTERN = re.compile(
 
 EPOCH_PATTERN = re.compile(r"\bepoch\s+(\d+)\b")
 
+SESSION_PATTERN = re.compile(
+    r"^\s*=====\s*(?:started at|continued from)\b",
+    re.IGNORECASE
+)
+
+
 
 def parse_log(log_path):
-    """Parse epoch numbers and all numeric name=value pairs."""
+    """Parse only the latest training session."""
     epochs = {}
 
     with open(log_path, "r") as file:
         for line in file:
-            # Skip lines that don't contain an epoch number.
+            # Reset when a new session starts.
+            if SESSION_PATTERN.search(line):
+                epochs = {}
+                continue
+
             epoch_match = EPOCH_PATTERN.search(line)
 
             if not epoch_match:
@@ -29,9 +37,6 @@ def parse_log(log_path):
 
             epoch = int(epoch_match.group(1))
 
-            # Extract all numeric name=value pairs from the line.
-            # Using a generic pattern allows new metrics to be added without
-            # modifying the parser.
             metrics = {
                 name: float(value)
                 for name, value in VALUE_PATTERN.findall(line)
@@ -41,8 +46,10 @@ def parse_log(log_path):
 
     return epochs
 
-
 def plot_runs(runs, output=None):
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+
     """Plot all metrics from all runs."""
 
     # Assign a consistent colour to each run.
@@ -124,6 +131,9 @@ def plot_runs(runs, output=None):
             if x:
                 ax.plot(x, y, label=run_name, color=run_colors[run_name])
 
+        if metric == "lr":
+            ax.set_yscale("log")
+
         ax.set_title(metric)
         ax.set_xlabel("epoch")
         ax.set_ylabel(metric)
@@ -200,7 +210,7 @@ def load_runs(paths):
                 name = run_dir.as_posix()
 
             runs[name] = epochs
-            print(f"Loaded {len(epochs)} epochs from {log_path}")
+            print(f"Loaded {len(epochs)} epochs (latest session) from {log_path}")
 
     return runs
 

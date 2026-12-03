@@ -116,6 +116,8 @@ Alternatively, you can specify parent directories to include all runs within the
 
 To save the plot as an image, use the --out option.
 
+The currently supported logs as of now are train.py and train_pesq.py.
+
 ### Making training data
 
 ```bash
