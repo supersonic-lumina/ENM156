@@ -1,6 +1,8 @@
 """
 Checks the settings files, without a dataset:
   - --config and --set apply in the order given; a missing file is an error
+  - an unknown setting or section is refused, naming where it came from and
+    suggesting the closest real name
   - a run's config.toml loads back to the same settings, except the machine
     and output settings, which it lists as comments instead
   - SETTINGS (denoiser/config.py) and config.toml list the same settings, and
@@ -46,6 +48,15 @@ def refused(fn: Callable[[], object]) -> bool:
     return False
 
 
+def refusal(fn: Callable[[], object]) -> str:
+    """The message `fn` stops with, or "" if it doesn't stop."""
+    try:
+        fn()
+    except SystemExit as e:
+        return str(e.code)
+    return ""
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -57,6 +68,25 @@ def main() -> None:
         check(cfg["train"]["epochs"] == 7, "--config after --set wins")
         check(refused(lambda: parse(["--config", str(tmp / "missing.toml")])), "a missing --config file is an error")
         check(refused(lambda: parse(["--config", ""])), "an empty --config path is an error")
+
+        # unknown settings are refused, naming where they came from, with the closest real name
+        message = refusal(lambda: parse(["--set", "train.epoch=5"]))
+        check("unknown setting train.epoch (from --set train.epoch=5); did you mean train.epochs?" in message,
+              "a typo in --set is refused with a suggestion")
+        typo = tmp / "typo.toml"
+        typo.write_text("[train]\nlr_shedule = \"wsd\"\n")
+        message = refusal(lambda: parse(["--config", str(typo)]))
+        check(f"(from --config {typo})" in message and "did you mean train.lr_schedule?" in message,
+              "a typo in a --config file is refused, naming the file")
+        check("did you mean [model]?" in refusal(lambda: parse(["--set", "modle.hidden=[8]"])),
+              "a typo in the section name gets a suggestion too")
+        check("unknown section [nosuch]" in refusal(lambda: parse(["--set", "nosuch.key=1"])),
+              "an unknown section is refused")
+        check("not a [section]" in refusal(lambda: parse(["--set", "train.epochs={ a = 1 }"])),
+              "a table where a single setting belongs is refused")
+        message = refusal(lambda: parse(["--set", "train.epoch=5", "--set", "stft.hopp=64"]))
+        check("train.epoch" in message and "stft.hopp" in message, "every unknown setting is listed at once")
+        check(parse(["--set", "train.epochs=5"])["train"]["epochs"] == 5, "a valid --set still works")
 
         # a run's config.toml: same settings back, minus machine and output settings
         cfg = parse(["--set", "train.epochs=3", "--set", "snn.hidden=[64, 32]", "--set", "model.type=\"snn\""])

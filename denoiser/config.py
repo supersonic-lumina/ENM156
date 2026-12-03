@@ -8,6 +8,7 @@ Every training run writes the settings it used to config.toml in its output
 folder (save_run_config), and its log starts with the exact command, so a run
 can be repeated or shared with --config runs/<run>/config.toml.
 """
+import difflib
 import json
 import os
 import shlex
@@ -247,35 +248,32 @@ def merge(base, overrides):
             base[key] = value
     return base
 
-def validate_config(
-    schema: dict[str, object],
-    overrides: dict[str, object],
-    source: str = "config",
-    prefix: str = "",
-) -> None:
-    """Validate that the overrides match the schema. If not, raises a ValueError"""
-    for applied_key, applied_value in overrides.items():
-        path = f"{prefix}.{applied_key}" if prefix else applied_key
 
-        if applied_key not in schema:
-            raise ValueError(
-                f"'{source}' tried to apply an unexpected key: '{path}'"
-            )
+def _did_you_mean(name: str, known: Sequence[str], form: str = "{}") -> str:
+    close = difflib.get_close_matches(name, known, n=1)
+    return f"; did you mean {form.format(close[0])}?" if close else ""
 
-        expected_value = schema[applied_key]
 
-        if isinstance(expected_value, dict):
-            if not isinstance(applied_value, dict):
-                raise ValueError(
-                    f"'{source}' expresses '{path}' as a plain value, but it should be a TOML table."
-                )
+def check_keys(layer: dict[str, object], source: str) -> list[str]:
+    """What in `layer` (the settings of one file or --set item) isn't a setting in
+    SETTINGS, each with where it came from and the closest real name, if any."""
+    paths = [f"{section}.{key}" for section, keys in SETTINGS.items() for key in keys]
+    problems = []
+    for section, keys in layer.items():
+        if section not in SETTINGS:
+            problems.append(f"unknown section [{section}] (from {source})"
+                            + _did_you_mean(section, list(SETTINGS), "[{}]"))
+        elif not isinstance(keys, dict):
+            problems.append(f"{section} must be a [section] of settings, not a single value (from {source})")
+        else:
+            for key, value in keys.items():
+                path = f"{section}.{key}"
+                if key not in SETTINGS[section]:
+                    problems.append(f"unknown setting {path} (from {source})" + _did_you_mean(path, paths))
+                elif isinstance(value, dict):
+                    problems.append(f"{path} is a single setting, not a [section] (from {source})")
+    return problems
 
-            validate_config(expected_value, applied_value, source, path)
-
-        elif isinstance(applied_value, dict):
-            raise ValueError(
-                f"'{source}' expresses '{path}' as a TOML table, but it should be a plain value."
-            )
 
 def parse_set(item):
     """'train.epochs=5' -> {'train': {'epochs': 5}}. Values are read as TOML
@@ -301,10 +299,13 @@ def read_toml(path: Path) -> dict[str, object]:
 
 def load_config(overrides: Sequence[str] = ()) -> dict[str, object]:
     """The settings: config.toml, config.local.toml, then `overrides` in order:
-    --set items ("section.key=value") and --config files ("@" + path)."""
+    --set items ("section.key=value") and --config files ("@" + path).
+    Stops, listing every problem, if any of them names a setting that doesn't exist."""
     global_cfg = read_toml(GLOBAL_CONFIG)
+    problems = check_keys(global_cfg, GLOBAL_CONFIG.name)
     if LOCAL_CONFIG.exists():
         local_cfg = read_toml(LOCAL_CONFIG)
+        problems += check_keys(local_cfg, LOCAL_CONFIG.name)
         merge(global_cfg, local_cfg)
     for item in overrides:
         if item.startswith(CONFIG_FILE_MARK):
@@ -314,9 +315,13 @@ def load_config(overrides: Sequence[str] = ()) -> dict[str, object]:
             path = resolve_path(file)
             if not path.is_file():
                 raise SystemExit(f"--config: no such file {path}")
-            merge(global_cfg, read_toml(path))
+            layer, source = read_toml(path), f"--config {file}"
         else:
-            merge(global_cfg, parse_set(item))
+            layer, source = parse_set(item), f"--set {item}"
+        problems += check_keys(layer, source)
+        merge(global_cfg, layer)
+    if problems:
+        raise SystemExit("Problems with the settings:\n  " + "\n  ".join(problems))
     return global_cfg
 
 
