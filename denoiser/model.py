@@ -5,7 +5,7 @@ import math
 
 import torch
 
-from .config import MODEL_SECTIONS, MODEL_TYPES, merge, resolve_path
+from .config import CHECKPOINT_MODES, LR_SCHEDULES, MODEL_SECTIONS, MODEL_TYPES, merge, resolve_path
 from .nets import MLP, TCN
 from .filterbank import describe_filterbank
 from .snn.nets import LIFNet
@@ -91,7 +91,7 @@ class CheckpointSaver:
       3 = the 3 best (best_epoch_NNN.pt; the worst of them is deleted)
     `higher_is_better` says which way the validation score goes."""
 
-    MODES = (0, 1, 2, 3)
+    MODES = CHECKPOINT_MODES
 
     def __init__(self, mode, out_dir, higher_is_better, keep=3):
         if mode not in self.MODES:
@@ -129,7 +129,7 @@ class LrSchedule:
       "wsd":  warmup-stable-decay, lr until the last decay_share of the steps,
               then a cosine down to lr_end at the last step"""
 
-    KINDS = ("step", "wsd")
+    KINDS = LR_SCHEDULES
 
     def __init__(self, tr, steps_per_epoch):
         if tr["lr_schedule"] not in self.KINDS:

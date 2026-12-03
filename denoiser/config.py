@@ -83,8 +83,14 @@ def positive(value: float) -> str | None:
     return None if value > 0 else "must be greater than 0"
 
 
+def between_0_and_1(value: float) -> str | None:
+    return None if 0 < value < 1 else "must be between 0 and 1, exclusively"
+
+
 MODEL_TYPES = ("mlp", "tcn", "snn")
 OUTPUTS = ("magnitude", "mask", "complex_mask")
+LR_SCHEDULES = ("step", "wsd")
+CHECKPOINT_MODES = (0, 1, 2, 3)
 
 # Every setting there is, by [section] and key, and the values it may hold. The
 # defaults, and what each setting does, are in config.toml.
@@ -120,6 +126,43 @@ SETTINGS: dict[str, dict[str, Setting]] = {
         "channels": Setting(int, minimum=1),
         "kernel": Setting(int, minimum=1),
         "dilations": Setting(list, item=int, minimum=1),
+    },
+    "snn": {
+        "hidden": Setting(list, item=int, minimum=1),
+        "recurrent": Setting(bool),
+        "decay": Setting(float, check=between_0_and_1),  # stored as log(decay / (1 - decay))
+        "readout_decay": Setting(float, check=between_0_and_1),
+        "learn_decay": Setting(bool),
+        "threshold": Setting(float, check=positive),
+        "surrogate_slope": Setting(float, check=positive),
+        "steps_per_frame": Setting(int, minimum=1),
+        "skip": Setting(bool),
+        "norm": Setting(bool),
+        "init_gain": Setting(float, check=positive),
+        "spiking": Setting(bool),
+        "rate_weight": Setting(float, minimum=0),
+    },
+    "train": {
+        "epochs": Setting(int, minimum=1),
+        "lr": Setting(float, check=positive),
+        "lr_schedule": Setting(str, choices=LR_SCHEDULES),
+        "warmup_steps": Setting(int, minimum=0),
+        "lr_step": Setting(int, minimum=0),
+        "lr_gamma": Setting(float, check=positive),
+        "decay_share": Setting(float, minimum=0, maximum=1),
+        "lr_end": Setting(float, minimum=0),
+        "batch_size": Setting(int, minimum=1),
+        "crop_frames": Setting(int, minimum=1),
+        "max_train": Setting(int, minimum=0),
+        "max_val": Setting(int, minimum=0),
+        "train_every": Setting(int, minimum=1),
+        "val_every": Setting(int, minimum=1),
+        "seed": Setting(int, minimum=-1),
+        "clean_share": Setting(float, minimum=0, maximum=1),
+        "num_samples": Setting(int, minimum=0),
+        "output_dir": Setting(str),
+        "save_checkpoints": Setting(int, choices=CHECKPOINT_MODES),
+        "init_from": Setting(str),
     },
 }
 
