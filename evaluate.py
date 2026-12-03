@@ -186,7 +186,8 @@ def load_samples_dir(samples_dir: str | Path) -> Iterator[tuple[Wave, Wave, Wave
 
 
 def add_improvement(rows: list[dict[str, Scores]]) -> list[dict[str, Scores]]:
-    """Calculate the improvement over noisy input for each clip."""
+    """Each clip's denoised minus noisy scores, as an "improvement" row, so its
+    mean is the mean of the per-clip differences."""
     for row in rows:
         if "noisy" in row and "denoised" in row:
             row["improvement"] = {
