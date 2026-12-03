@@ -1,4 +1,3 @@
-
 """
 Checks SI-SDR in evaluate.py: scale invariance, noise level, DC offset, silent
 signals and SI-SDRi.
