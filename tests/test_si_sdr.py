@@ -93,14 +93,13 @@ def main():
 
     check("denoised" in results and len(fixed) == 1, "evaluate_model returns results and cache data")
 
-    # SI-SDRi should ignore clips with undefined scores.
+    # The mean SI-SDRi skips clips with an undefined score.
     rows = [
         {"noisy": {"si_sdr": 5.0}, "denoised": {"si_sdr": 12.0}},
         {"noisy": {"si_sdr": np.nan}, "denoised": {"si_sdr": 10.0}},
     ]
-    add_improvement(rows)
-    improvements = [row["improvement"]["si_sdr"] for row in rows]
-    check(np.isclose(np.nanmean(improvements), 7.0), "SI-SDRi ignores clips with undefined scores")
+    mean = mean_scores(by_name(add_improvement(rows)))["improvement"]["si_sdr"]
+    check(np.isclose(mean, 7.0), "the mean SI-SDRi skips clips with undefined scores")
 
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
