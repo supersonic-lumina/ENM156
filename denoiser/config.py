@@ -19,7 +19,6 @@ import os
 import shlex
 import sys
 import tomllib
-import subprocess
 import torch
 from dataclasses import dataclass
 from typing import Any
@@ -217,26 +216,15 @@ SETTINGS: dict[str, dict[str, Setting]] = {
 }
 
 
-def get_repo_root(start: Path | None = None) -> Path:
-    """Objective repo root retrieval."""
-    start = Path(start or Path.cwd()).expanduser().resolve()
+def find_root() -> Path:
+    """The repository: the closest folder above this file that holds config.toml."""
+    for folder in Path(__file__).resolve().parents:
+        if (folder / "config.toml").is_file():
+            return folder
+    raise FileNotFoundError(f"no config.toml in any folder above {Path(__file__).resolve()}")
 
-    if not start.exists():
-        raise FileNotFoundError(f"Path {start} does not exist.")
 
-    if start.is_file():
-        start = start.parent
-
-    result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=start,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return Path(result.stdout.strip()).resolve()
-
-ROOT = get_repo_root()
+ROOT = find_root()
 GLOBAL_CONFIG = ROOT / "config.toml"
 LOCAL_CONFIG = ROOT / "config.local.toml"
 MODEL_SECTIONS = ("stft", "model", "tcn", "snn")  # what a checkpoint stores: needed to rebuild the model
