@@ -4,6 +4,11 @@ Settings come from config.toml (shared defaults), then config.local.toml
 settings, e.g. one from experiments/ or a run's own config.toml) and --set
 section.key=value, applied in the order given.
 
+SETTINGS below lists every setting and the values it may have; config.toml holds
+their defaults and what they do. Each of the layers above is checked against
+SETTINGS (check_layer), and a run stops on an unknown setting, with the closest
+real name, or on a value SETTINGS doesn't allow, naming where it came from.
+
 Every training run writes the settings it used to config.toml in its output
 folder (save_run_config), and its log starts with the exact command, so a run
 can be repeated or shared with --config runs/<run>/config.toml.

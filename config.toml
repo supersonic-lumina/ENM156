@@ -1,4 +1,7 @@
-# Shared default settings and the SOT for available settings.
+# Shared default settings, with what each one does. Which values each setting may
+# have (type, choices, limits) is in SETTINGS in denoiser/config.py: every run checks
+# this file, config.local.toml, --config and --set against it, and stops on an unknown
+# setting or a value it doesn't allow. A new setting goes in both places.
 # Don't put personal settings here: anything that
 # depends on your machine (dataset path, device, sizes that must fit your
 # VRAM) goes in config.local.toml, which overrides these keys and is

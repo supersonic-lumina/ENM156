@@ -89,6 +89,13 @@ Every training run writes the settings it used to `config.toml` in its output fo
 folder are left out of it as comments, so someone else's file keeps your own paths.
 `experiments/` holds the settings of runs worth repeating.
 
+Every setting is checked before a run starts. A misspelled setting or a value it can't have
+stops the run with what's wrong, where it came from, and the closest real setting:
+
+```
+unknown setting train.epoch (from --set train.epoch=5); did you mean train.epochs?
+```
+
 ### Evaluation
 
 ```bash
@@ -120,7 +127,7 @@ Or one at a time:
 .venv/bin/python tests/test_snn_neurons.py    # spiking neurons on hand-made inputs
 .venv/bin/python tests/test_snn_stream.py     # spiking network: live == offline == frame by frame
 .venv/bin/python tests/test_snn_stats.py      # operation counts against counts by hand
-.venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml
+.venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
 ```
 
 ## Checkpoints and data
@@ -147,7 +154,7 @@ types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
 | `requirements.txt` | Python dependencies |
 | `docs/` | other documentation |
 | `experiments/` | settings files of runs worth repeating, for `--config` |
-| `denoiser/config.py` | settings loading: config.toml → config.local.toml → `--config` / `--set`; a run's config.toml |
+| `denoiser/config.py` | settings loading: config.toml → config.local.toml → `--config` / `--set`, each checked against `SETTINGS`; a run's config.toml |
 | `denoiser/data.py` | reading clips from the parquet files, training crops |
 | `denoiser/make_mixtures.py` | 8 s train/val mixtures from VoiceBank, VCTK and DEMAND |
 | `denoiser/features.py` | causal / centred STFT, long-window pooling, compression |
