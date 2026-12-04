@@ -342,7 +342,8 @@ def add_config_args(ap: argparse.ArgumentParser) -> None:
                     help="Read settings from a TOML file, e.g. experiments/snn-1x256.toml or a run's "
                          "config.toml (repeatable; applied in order with --set).")
     ap.add_argument(UNCHECKED, action="append_const", dest="set", const=UNCHECKED,
-                    help="Print problems with the settings as warnings instead of stopping (this run only).")
+                    help="Print problems with the settings as warnings instead of stopping, for this run "
+                         "only: to try a setting before adding it to SETTINGS and config.toml.")
 
 
 # Machine-specific settings (paths, GPU), saved only as comments in a run's config.toml.
