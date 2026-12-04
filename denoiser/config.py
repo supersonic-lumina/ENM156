@@ -319,9 +319,8 @@ def read_layers(overrides: Sequence[str]) -> list[tuple[dict[str, Any], str]]:
 
 
 def load_config(overrides: Sequence[str] = ()) -> dict[str, Any]:
-    """Returns merged settings of every layer (see file docstring).
-    Raises SystemExit, listing every problem, but
-    when UNCHECKED is in `overrides`, just prints them as warnings instead."""
+    """Merged settings of every layer (see the module docstring). Stops with SystemExit
+    listing every problem, or only prints them as warnings if UNCHECKED is in `overrides`."""
     layers = read_layers(overrides)
     problems = [problem for layer, source in layers for problem in check_layer(layer, source)]
     if problems and UNCHECKED not in overrides:
