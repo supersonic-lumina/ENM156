@@ -150,8 +150,8 @@ def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
                     checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
     """Rebuilds the model from a checkpoint. Its stored settings replace the
     stft/model settings of cfg; returns (model, cfg used). Stops if a stored
-    setting has a value SETTINGS doesn't allow, unless checked=False (scripts pass
-    UNCHECKED not in args.set: --unchecked-settings), which only warns."""
+    setting has a value SETTINGS doesn't allow; with checked=False
+    (--unchecked-settings) it only warns."""
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     cfg = copy.deepcopy(cfg)
     if "state_dict" in checkpoint:
