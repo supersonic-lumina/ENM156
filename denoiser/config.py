@@ -4,9 +4,10 @@ Settings layers, lowest precedence first:
   2. config.local.toml (personal, git-ignored)
   3. --config FILE and --set section.key=value, in the order given
 
-Every layer is checked against SETTINGS.
-Unknown settings and invalid values raise SystemExit,
---unchecked-settings allows to bypass raises and only print warnings.
+Every layer is checked against SETTINGS: unknown settings and invalid values stop
+the run (SystemExit). --unchecked-settings only prints them as warnings, for one
+run, to try a setting before adding it to SETTINGS and config.toml. It is a flag,
+never a setting, so it can't stay on by mistake.
 
 A training run saves its settings to config.toml in its output folder, so
 --config runs/<run>/config.toml repeats its settings.
