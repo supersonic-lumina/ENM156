@@ -250,10 +250,8 @@ def _did_you_mean(name: str, known: Sequence[str], form: str = "{}") -> str:
 
 
 def check_layer(layer: Mapping[str, Any], source: str) -> list[str]:
-    """Returns problems found in one layer, with source attached:
-    1. Unknown sections and settings, offers their closest real names to help w/ typos
-    2. Values that SETTINGS constraints do not allow
-    """
+    """Problems in one layer (a file or --set item), each naming its source: unknown
+    sections and settings (with the closest real name), and values SETTINGS doesn't allow."""
     paths = [f"{section}.{key}" for section, keys in SETTINGS.items() for key in keys]
     problems = []
     for section, keys in layer.items():
