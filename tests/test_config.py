@@ -26,10 +26,10 @@ import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
+import torch
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-import torch  # noqa: E402
-
 from denoiser.config import (MACHINE_SETTINGS, OUTPUT_SETTINGS, SETTINGS, UNCHECKED,  # noqa: E402
                              add_config_args, check_value, load_config, read_toml, save_run_config)
 from denoiser.model import load_checkpoint, make_model, save_checkpoint  # noqa: E402

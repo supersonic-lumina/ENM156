@@ -1,20 +1,15 @@
 """
-Settings come from config.toml (shared defaults), then config.local.toml
-(personal, git-ignored), then the command line: --config FILE (a TOML file of
-settings, e.g. one from experiments/ or a run's own config.toml) and --set
-section.key=value, applied in the order given.
+Settings layers, lowest precedence first:
+  1. config.toml (shared defaults)
+  2. config.local.toml (personal, git-ignored)
+  3. --config FILE and --set section.key=value, in the order given
 
-SETTINGS below lists every setting and the values it may have; config.toml holds
-their defaults and what they do. Each of the layers above is checked against
-SETTINGS (check_layer), and a run stops on an unknown setting, with the closest
-real name, or on a value SETTINGS doesn't allow, naming where it came from.
---unchecked-settings turns that into warnings for one run, e.g. to try a setting
-locally before it is added to SETTINGS. It is a command-line flag only, never a
-setting, so it can't stay on by mistake.
+Every layer is checked against SETTINGS.
+Unknown settings and invalid values raise SystemExit,
+--unchecked-settings allows to bypass raises and only print warnings.
 
-Every training run writes the settings it used to config.toml in its output
-folder (save_run_config), and its log starts with the exact command, so a run
-can be repeated or shared with --config runs/<run>/config.toml.
+A training run saves its settings to config.toml in its output folder, so
+--config runs/<run>/config.toml repeats its settings.
 """
 import argparse
 import difflib
@@ -34,14 +29,13 @@ import torch
 
 @dataclass(frozen=True, slots=True)
 class Setting:
-    """Specs of what a single setting may hold.
-      kind     the type, or a tuple of types when several are allowed, e.g. (int, str);
-               a float setting also takes an int, an int setting never takes true/false
+    """Constraints on accepted values of a setting.
+      kind     type or tuple of types when several are allowed; float accepts int, int rejects bool
       item     for a list: the type of each element
-      choices  the only values allowed
-      minimum, maximum
-               inclusive limits for a number, or for each number in a list
-      check    a function that may check other rules"""
+      choices  tuple of allowed values for Enum-like behaviour
+      minimum  lowest value for a number, or each number in a list (inclusive)
+      maximum  highest value for a number, or each number in a list (inclusive)
+      check    checks any other handmade rule, returns a problem message or None"""
     kind: type | tuple[type, ...]
     item: type | None = None
     choices: tuple[object, ...] | None = None
@@ -104,8 +98,8 @@ OUTPUTS = ("magnitude", "mask", "complex_mask")
 LR_SCHEDULES = ("step", "wsd")
 CHECKPOINT_MODES = (0, 1, 2, 3)
 
-# Every setting there is, by [section] and key, and the values it may hold. The
-# defaults, and what each setting does, are in config.toml.
+# Every setting there is, by [section] and key, and the values it may hold.
+# The defaults, and what each setting does, are in config.toml.
 SETTINGS: dict[str, dict[str, Setting]] = {
     "data": {
         "voicebank_dir": Setting(str),
@@ -222,7 +216,6 @@ SETTINGS: dict[str, dict[str, Setting]] = {
 }
 
 
-
 def find_root() -> Path:
     """The repository: the closest folder above this file that holds config.toml."""
     for folder in Path(__file__).resolve().parents:
@@ -253,9 +246,10 @@ def _did_you_mean(name: str, known: Sequence[str], form: str = "{}") -> str:
 
 
 def check_layer(layer: Mapping[str, Any], source: str) -> list[str]:
-    """What is wrong in `layer`, the settings of one file or --set item, each with
-    where it came from: a setting that isn't in SETTINGS (with the closest real
-    name, if any), or a value that SETTINGS doesn't allow for it."""
+    """Returns problems found in one layer, with source attached:
+    1. Unknown sections and settings, offers their closest real names to help w/ typos
+    2. Values that SETTINGS constraints do not allow
+    """
     paths = [f"{section}.{key}" for section, keys in SETTINGS.items() for key in keys]
     problems = []
     for section, keys in layer.items():
@@ -290,9 +284,9 @@ def parse_set(item: str) -> dict[str, dict[str, Any]]:
     return {section: {name: value}}
 
 
-# --config files and --unchecked-settings go in the same list as the --set items (args.set),
-# so every script passes the whole command line on with load_config(args.set)
-CONFIG_FILE_MARK = "@"  # starts a --config file
+# --set, --config and --unchecked-settings all go into one list (args.set), which keeps their order
+# load_config(args.set) uses these marks to tell them apart:
+CONFIG_FILE_MARK = "@"
 UNCHECKED = "--unchecked-settings"
 
 
@@ -323,11 +317,9 @@ def read_layers(overrides: Sequence[str]) -> list[tuple[dict[str, Any], str]]:
 
 
 def load_config(overrides: Sequence[str] = ()) -> dict[str, Any]:
-    """The settings: config.toml, config.local.toml, then `overrides` in order:
-    --set items ("section.key=value") and --config files ("@" + path).
-    Stops, listing every problem, if any of them names a setting that doesn't exist
-    or gives one a value it can't have (see SETTINGS). With UNCHECKED in
-    `overrides` (--unchecked-settings), the problems are only printed as warnings."""
+    """Returns merged settings of every layer (see file docstring).
+    Raises SystemExit, listing every problem, but
+    when UNCHECKED is in `overrides`, just prints them as warnings instead."""
     layers = read_layers(overrides)
     problems = [problem for layer, source in layers for problem in check_layer(layer, source)]
     if problems and UNCHECKED not in overrides:
@@ -349,8 +341,7 @@ def add_config_args(ap: argparse.ArgumentParser) -> None:
                     help="Read settings from a TOML file, e.g. experiments/snn-1x256.toml or a run's "
                          "config.toml (repeatable; applied in order with --set).")
     ap.add_argument(UNCHECKED, action="append_const", dest="set", const=UNCHECKED,
-                    help="Only warn about unknown settings and values SETTINGS doesn't allow, for this "
-                         "run: to try a setting locally before adding it to SETTINGS and config.toml.")
+                    help="Print problems with the settings as warnings instead of stopping (this run only).")
 
 
 # Machine-specific settings (paths, GPU), saved only as comments in a run's config.toml.
