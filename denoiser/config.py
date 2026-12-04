@@ -77,7 +77,7 @@ def check_value(path: str, value: object, setting: Setting) -> str | None:
     for number in value if isinstance(value, list) else (value,):
         if not isinstance(number, (int, float)) or isinstance(number, bool):
             continue
-        if not math.isfinite(number):  # reject nan and inf
+        if isinstance(number, float) and not math.isfinite(number):  # nan, inf; an int is always finite
             return f"{path} must be a finite number, got {number!r}"
         if setting.minimum is not None and number < setting.minimum:
             return f"{path} must be at least {setting.minimum}, got {number!r}"
