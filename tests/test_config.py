@@ -112,6 +112,8 @@ def main() -> None:
               "a value above its maximum is refused")
         check(all("must be a finite number" in refusal(lambda v=v: parse(["--set", f"train.clean_share={v}"]))
                   for v in ("nan", "inf", "-inf")), "nan and inf are refused")
+        check("must be at most 1" in refusal(lambda: parse(["--set", "train.clean_share=1" + "0" * 400])),
+              "an int too big for a float is refused, not a crash")
         check("must be at least 1" in refusal(lambda: parse(["--set", "model.hidden=[256, 0]"])),
               "a list element below its minimum is refused")
         check("model.hidden[1] must be int" in refusal(lambda: parse(["--set", "model.hidden=[256, 1.5]"])),
