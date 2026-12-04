@@ -1,7 +1,12 @@
+"""
+Plots the per-epoch numbers (losses, lr, validation scores) of one or more training
+runs side by side, from each run's log.txt (its latest session only).
+
+  .venv/bin/python plot_runs.py runs/a runs/b --out curves.png
+"""
 import argparse
 import re
 from pathlib import Path
-
 
 
 # Matches numeric name=value pairs, including scientific notation.
@@ -18,8 +23,7 @@ SESSION_PATTERN = re.compile(
 )
 
 
-
-def parse_log(log_path):
+def parse_log(log_path: str | Path) -> dict[int, dict[str, float]]:
     """Parse only the latest training session."""
     epochs = {}
 
@@ -46,11 +50,11 @@ def parse_log(log_path):
 
     return epochs
 
-def plot_runs(runs, output=None):
+
+def plot_runs(runs: dict[str, dict[int, dict[str, float]]], output: str | Path | None = None) -> None:
+    """Plot all metrics from all runs."""
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
-
-    """Plot all metrics from all runs."""
 
     # Assign a consistent colour to each run.
     run_colors = {
@@ -139,10 +143,6 @@ def plot_runs(runs, output=None):
         ax.set_ylabel(metric)
         ax.grid(True, alpha=0.3)
 
-    # Hide unused subplots if the number of metrics is odd.
-    for ax in axes[len(ordered_metrics):]:
-        ax.set_visible(False)
-
     # Display legend in the dedicated right-hand column.
     legend = legend_ax.legend(
         handles,
@@ -165,7 +165,7 @@ def plot_runs(runs, output=None):
     plt.close(fig)
 
 
-def load_runs(paths):
+def load_runs(paths: list[str] | list[Path]) -> dict[str, dict[int, dict[str, float]]]:
     """Load logs from individual run directories or parent directories."""
     runs = {}
     loaded_dirs = set()
@@ -214,7 +214,8 @@ def load_runs(paths):
 
     return runs
 
-def main():
+
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Compare training metrics from multiple runs."
     )
