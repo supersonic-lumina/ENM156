@@ -2,34 +2,28 @@
 remember the settings they were trained with."""
 import copy
 import math
+import sys
+from pathlib import Path
+from typing import Any
 
 import torch
 
-from .config import MODEL_SECTIONS, merge, resolve_path
+from .config import MODEL_SECTIONS, SETTINGS, UNCHECKED, check_value, merge, resolve_path
 from .nets import MLP, TCN
 from .filterbank import describe_filterbank
 from .snn.nets import LIFNet
 from .pipeline import check_stft, filterbank, hop, io_sizes, is_complex, n_freq, out_activation
-
-MODEL_TYPES = ("mlp", "tcn", "snn")
-
-
-def model_type(cfg):
-    kind = cfg["model"]["type"]
-    if kind not in MODEL_TYPES:
-        raise SystemExit(f"model.type must be one of {MODEL_TYPES}, got {kind!r}")
-    return kind
 
 
 def make_model(cfg):
     check_stft(cfg)
     n_in, n_out = io_sizes(cfg)
     act = out_activation(cfg)
-    if model_type(cfg) == "tcn":
+    if cfg["model"]["type"] == "tcn":
         tcn = cfg["tcn"]
         model = TCN(n_in, n_out, tcn["channels"], tcn["kernel"], tuple(tcn["dilations"]), act)
         last = model.out
-    elif model_type(cfg) == "snn":
+    elif cfg["model"]["type"] == "snn":
         snn = cfg["snn"]
         model = LIFNet(n_in, n_out, tuple(snn["hidden"]), snn["recurrent"], snn["decay"], snn["readout_decay"],
                        snn["learn_decay"], snn["threshold"], snn["surrogate_slope"], snn["steps_per_frame"], act,
@@ -50,14 +44,14 @@ def make_model(cfg):
 
 def describe_net(cfg):
     n_in, n_out = io_sizes(cfg)
-    if model_type(cfg) == "tcn":
+    if cfg["model"]["type"] == "tcn":
         tcn = cfg["tcn"]
         history = (tcn["kernel"] - 1) * sum(tcn["dilations"])
         ms = history * hop(cfg) / cfg["data"]["sample_rate"] * 1000
         return (f"tcn {n_in} -> {tcn['channels']} channels x {len(tcn['dilations'])} blocks "
                 f"(dilations {tcn['dilations']}) -> {n_out}, sees {history + 1} frames "
                 f"({ms:.0f} ms of history)")
-    if model_type(cfg) == "snn":
+    if cfg["model"]["type"] == "snn":
         snn = cfg["snn"]
         return (f"snn {n_in} -> {' -> '.join(map(str, snn['hidden']))} {'spiking' if snn['spiking'] else 'smooth (not spiking)'} neurons"
                 f"{' (recurrent)' if snn['recurrent'] else ''}{', skip connections' if snn['skip'] else ''}"
@@ -93,11 +87,7 @@ class CheckpointSaver:
       3 = the 3 best (best_epoch_NNN.pt; the worst of them is deleted)
     `higher_is_better` says which way the validation score goes."""
 
-    MODES = (0, 1, 2, 3)
-
     def __init__(self, mode, out_dir, higher_is_better, keep=3):
-        if mode not in self.MODES:
-            raise SystemExit(f"train.save_checkpoints must be one of {self.MODES}, got {mode!r}")
         self.mode, self.out_dir, self.keep = mode, out_dir, keep
         self.sign = 1 if higher_is_better else -1
         self.best = []  # (score, path) of the checkpoints kept, best first
@@ -131,11 +121,7 @@ class LrSchedule:
       "wsd":  warmup-stable-decay, lr until the last decay_share of the steps,
               then a cosine down to lr_end at the last step"""
 
-    KINDS = ("step", "wsd")
-
     def __init__(self, tr, steps_per_epoch):
-        if tr["lr_schedule"] not in self.KINDS:
-            raise SystemExit(f"train.lr_schedule must be one of {self.KINDS}, got {tr['lr_schedule']!r}")
         self.tr, self.steps_per_epoch = tr, steps_per_epoch
         self.total = tr["epochs"] * steps_per_epoch
         self.decay_start = self.total - round(self.total * tr["decay_share"])
@@ -160,9 +146,12 @@ class LrSchedule:
         return lr
 
 
-def load_checkpoint(path, cfg, device):
+def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
+                    checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
     """Rebuilds the model from a checkpoint. Its stored settings replace the
-    stft/model settings of cfg; returns (model, cfg used)."""
+    stft/model settings of cfg; returns (model, cfg used). Stops if a stored
+    setting has a value SETTINGS doesn't allow; with checked=False
+    (--unchecked-settings) it only warns."""
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     cfg = copy.deepcopy(cfg)
     if "state_dict" in checkpoint:
@@ -172,6 +161,16 @@ def load_checkpoint(path, cfg, device):
         stored["model"].setdefault("mag_input", False)
         stored["model"].setdefault("mask_bound", 0)
         stored["model"].setdefault("filterbank", "")  # saved before it could replace the STFT
+        # these settings skip load_config, so they're checked here; settings that no longer exist are left alone
+        problems = [problem for section, keys in stored.items() for key, value in keys.items()
+                    if key in SETTINGS.get(section, {})
+                    if (problem := check_value(f"{section}.{key}", value, SETTINGS[section][key]))]
+        if problems and checked:
+            raise SystemExit(f"{path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(problems)
+                             + f"\n(to load it anyway, run with {UNCHECKED})")
+        if problems:
+            print(f"Warning, {path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(problems),
+                  file=sys.stderr)
         merge(cfg, stored)
         state = checkpoint["state_dict"]
     else:
@@ -181,14 +180,16 @@ def load_checkpoint(path, cfg, device):
     return model.to(device), cfg
 
 
-def initial_model(cfg, device, path):
+def initial_model(cfg: dict[str, Any], device: torch.device, path: str,
+                  checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
     """The model a training run starts from: a fresh one if path is "", else
     that checkpoint, whose stft/model settings then replace cfg's (the
-    features have to match the ones it was trained on). Returns (model, cfg)."""
+    features have to match the ones it was trained on). Returns (model, cfg).
+    `checked` as in load_checkpoint."""
     if not path:
         return make_model(cfg).to(device), cfg
     print(f"Starting from {path} (its stft/model settings replace the configured ones)")
-    return load_checkpoint(resolve_path(path), cfg, device)
+    return load_checkpoint(resolve_path(path), cfg, device, checked)
 
 
 def legacy_settings(state, cfg):
