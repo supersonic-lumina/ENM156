@@ -14,6 +14,7 @@ A training run saves its settings to config.toml in its output folder, so
 import argparse
 import difflib
 import json
+import math
 import os
 import shlex
 import sys
@@ -75,6 +76,8 @@ def check_value(path: str, value: object, setting: Setting) -> str | None:
     for number in value if isinstance(value, list) else (value,):
         if not isinstance(number, (int, float)) or isinstance(number, bool):
             continue
+        if not math.isfinite(number):  # reject nan and inf
+            return f"{path} must be a finite number, got {number!r}"
         if setting.minimum is not None and number < setting.minimum:
             return f"{path} must be at least {setting.minimum}, got {number!r}"
         if setting.maximum is not None and number > setting.maximum:
