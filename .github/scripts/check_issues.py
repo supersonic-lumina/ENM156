@@ -45,7 +45,7 @@ TEMPLATE_FOLDER = Path(__file__).resolve().parents[2] / TEMPLATE_PATH
 NO_RESPONSE = "_No response_"  # what GitHub writes for an optional field left empty
 
 LABEL = "bad description"
-LABEL_COLOR = "fbca04"
+LABEL_COLOR = "ff0000"
 LABEL_DESCRIPTION = ("The description lacks sections its issue type needs. "
                      "Goes away by itself once fixed.")
 MARKER = "<!-- check_issues.py -->"  # starts this script's comments, so it can find them again
