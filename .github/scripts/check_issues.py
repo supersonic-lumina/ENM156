@@ -4,9 +4,10 @@ issue forms in .github/ISSUE_TEMPLATE/ define them: each form sets a type (Bug,
 Feature or Task), and each required field in it is a section that issues of that
 type must have, at least min_length characters long.
 
-An open issue that misses a section gets the "bad description" label, and loses it
-once fixed. Issues with no type, or a type without a form, are not checked, and lose
-the label if they have it.
+An open issue that misses a section gets the "bad description" label and a comment
+listing what's wrong, which is kept up to date as the issue is edited. Both go away
+once it's fixed. Issues with no type, or a type without a form, are not checked, and
+lose the label and comment if they have them.
 
 A section is a heading with the field's label, at any level, in any case and with
 or without a colon, and the text under it. The text runs until the next heading
@@ -27,6 +28,7 @@ Needs the GitHub CLI (gh), logged in:
   .venv/bin/python .github/scripts/check_issues.py --all --dry-run  every open issue, change nothing
 """
 import argparse
+import functools
 import json
 import re
 import subprocess
@@ -37,13 +39,15 @@ from urllib.parse import quote
 
 import yaml
 
-TEMPLATE_FOLDER = Path(__file__).resolve().parent.parent / "ISSUE_TEMPLATE"
+TEMPLATE_PATH = ".github/ISSUE_TEMPLATE"
+TEMPLATE_FOLDER = Path(__file__).resolve().parents[2] / TEMPLATE_PATH
 NO_RESPONSE = "_No response_"  # what GitHub writes for an optional field left empty
 
 LABEL = "bad description"
 LABEL_COLOR = "fbca04"
 LABEL_DESCRIPTION = ("The description lacks sections its issue type needs. "
                      "Goes away by itself once fixed.")
+MARKER = "<!-- check_issues.py -->"  # starts this script's comments, so it can find them again
 REPO = "repos/{owner}/{repo}"  # gh fills in the repository of the current folder, or of GH_REPO
 
 HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*")  # group 1: its text
@@ -58,7 +62,14 @@ class Field:
     min_length: int
 
 
-Templates = dict[str, tuple[Field, ...]]  # an issue form's fields, by normalized issue type
+@dataclass(frozen=True, slots=True)
+class Template:
+    name: str  # as shown when choosing a template, e.g. "Bug report"
+    file: str  # e.g. "bug.yml"
+    fields: tuple[Field, ...]
+
+
+Templates = dict[str, Template]  # by normalized issue type
 
 
 def normalize(name: str) -> str:
@@ -66,8 +77,15 @@ def normalize(name: str) -> str:
     return " ".join(name.split()).rstrip(":").rstrip().casefold()
 
 
+def read_field(element: dict) -> Field:
+    validations = element.get("validations", {})
+    return Field(label=element["attributes"]["label"],
+                 required=validations.get("required", False),
+                 min_length=validations.get("min_length", 1))
+
+
 def load_templates(folder: Path = TEMPLATE_FOLDER) -> Templates:
-    """The fields of each issue form, by the normalized issue type it sets."""
+    """Each issue form, by the normalized issue type it sets."""
     templates = {}
     for path in sorted(folder.iterdir()):
         if path.suffix not in (".yml", ".yaml") or path.stem == "config":
@@ -78,11 +96,9 @@ def load_templates(folder: Path = TEMPLATE_FOLDER) -> Templates:
         issue_type = normalize(form["type"])
         if issue_type in templates:
             raise ValueError(f"{path.name}: another issue form already sets type {form['type']}")
-        templates[issue_type] = tuple(
-            Field(label=element["attributes"]["label"],
-                  required=element.get("validations", {}).get("required", False),
-                  min_length=element.get("validations", {}).get("min_length", 1))
-            for element in form["body"] if element["type"] != "markdown")
+        fields = tuple(read_field(element) for element in form["body"]
+                       if element["type"] != "markdown")
+        templates[issue_type] = Template(name=form["name"], file=path.name, fields=fields)
     return templates
 
 
@@ -138,31 +154,31 @@ def find_problems(fields: tuple[Field, ...], body: str) -> list[tuple[str, str]]
     return problems
 
 
-def review(issue: dict, templates: Templates) -> tuple[bool, str]:
-    """Whether an issue from GitHub's API should have the label, and a line saying why."""
+def review(issue: dict, templates: Templates) -> tuple[str | None, str]:
+    """The comment an issue from GitHub's API should have, or None if it needs neither
+    a comment nor the label, and a line for the log."""
     issue_type = (issue.get("type") or {}).get("name")
-    fields = templates.get(normalize(issue_type)) if issue_type else None
-    if fields is None:
-        return False, f"({issue_type or 'no type'}) not checked"
-    problems = find_problems(fields, issue.get("body") or "")
+    template = templates.get(normalize(issue_type)) if issue_type else None
+    if template is None:
+        return None, f"({issue_type or 'no type'}) not checked"
+    problems = find_problems(template.fields, issue.get("body") or "")
+    if not problems:
+        return None, f"({issue_type}) ok"
+    repo_url = issue["html_url"].rsplit("/issues/", 1)[0]
     details = "; ".join(f"{label}: {why}" for label, why in problems)
-    return bool(problems), f"({issue_type}) {details or 'ok'}"
+    return comment_text(template, problems, repo_url), f"({issue_type}) {details}"
 
 
-def plan_changes(issues: list[dict], templates: Templates) -> dict[int, bool]:
-    """Print a line per issue, and return the label changes needed: True to add it."""
-    changes = {}
-    for issue in issues:
-        number = issue["number"]
-        if "pull_request" in issue or issue["state"] != "open":
-            print(f"#{number} skipped: not an open issue")
-            continue
-        wanted, why = review(issue, templates)
-        if wanted != any(label["name"] == LABEL for label in issue["labels"]):
-            changes[number] = wanted
-            why += " -> add label" if wanted else " -> remove label"
-        print(f"#{number} {why}")
-    return changes
+def comment_text(template: Template, problems: list[tuple[str, str]], repo_url: str) -> str:
+    link = f"{repo_url}/blob/HEAD/{TEMPLATE_PATH}/{template.file}"
+    items = "\n".join(f"- **{label}**: {why}" for label, why in problems)
+    return (f"{MARKER}\n"
+            f"Some sections from the [{template.name} template]({link}) are missing or too "
+            f"short:\n\n"
+            f"{items}\n\n"
+            f"Each section needs a heading with its name, like `### {problems[0][0]}`, and text "
+            f"under it. This comment and the `{LABEL}` label go away by themselves once that's "
+            f"fixed.")
 
 
 def gh(*args: str) -> str:
@@ -181,6 +197,16 @@ def fetch_open_issues() -> list[dict]:
     return [issue for issue in map(json.loads, lines.splitlines()) if "pull_request" not in issue]
 
 
+def find_comment(issue: dict) -> dict | None:
+    """This script's comment on the issue, if there is one."""
+    if issue["comments"] == 0:
+        return None
+    lines = gh("api", "--paginate", f"{REPO}/issues/{issue['number']}/comments", "--jq", ".[]")
+    comments = map(json.loads, lines.splitlines())
+    return next((comment for comment in comments if comment["body"].startswith(MARKER)), None)
+
+
+@functools.cache  # runs once, however many issues get the label
 def create_label_if_missing() -> None:
     names = gh("api", "--paginate", f"{REPO}/labels", "--jq", ".[].name").splitlines()
     if LABEL not in names:
@@ -189,18 +215,58 @@ def create_label_if_missing() -> None:
            "--force")
 
 
-def apply_changes(changes: dict[int, bool]) -> None:
-    if any(changes.values()):
-        create_label_if_missing()
-    for number, wanted in changes.items():
+def sync_label(issue: dict, wanted: bool, dry_run: bool) -> str | None:
+    """Add or remove the label if needed, and say which."""
+    if wanted == any(label["name"] == LABEL for label in issue["labels"]):
+        return None
+    labels = f"{REPO}/issues/{issue['number']}/labels"
+    if not dry_run:
         if wanted:
-            gh("api", f"{REPO}/issues/{number}/labels", "-f", f"labels[]={LABEL}")
+            create_label_if_missing()
+            gh("api", labels, "-f", f"labels[]={LABEL}")
         else:
-            gh("api", "--method", "DELETE", f"{REPO}/issues/{number}/labels/{quote(LABEL)}")
+            gh("api", "--method", "DELETE", f"{labels}/{quote(LABEL)}")
+    return "add label" if wanted else "remove label"
+
+
+def sync_comment(issue: dict, wanted: str | None, dry_run: bool) -> str | None:
+    """Post, update or delete this script's comment so it says `wanted`, and say which."""
+    existing = find_comment(issue)
+    if existing is None:
+        if wanted is None:
+            return None
+        call = ["api", f"{REPO}/issues/{issue['number']}/comments", "-f", f"body={wanted}"]
+        action = "post comment"
+    elif wanted is None:
+        call = ["api", "--method", "DELETE", f"{REPO}/issues/comments/{existing['id']}"]
+        action = "delete comment"
+    elif existing["body"].replace("\r\n", "\n") != wanted:
+        call = ["api", "--method", "PATCH", f"{REPO}/issues/comments/{existing['id']}",
+                "-f", f"body={wanted}"]
+        action = "update comment"
+    else:
+        return None
+    if not dry_run:
+        gh(*call)
+    return action
+
+
+def check_issue(issue: dict, templates: Templates, dry_run: bool) -> bool:
+    """Bring an issue's label and comment in line with its description, and print a line
+    about it. Returns whether anything changed, or would have in a dry run."""
+    if "pull_request" in issue or issue["state"] != "open":
+        print(f"#{issue['number']} skipped: not an open issue")
+        return False
+    comment, why = review(issue, templates)
+    actions = [action for action in (sync_label(issue, comment is not None, dry_run),
+                                     sync_comment(issue, comment, dry_run)) if action]
+    print(f"#{issue['number']} {why}" + (f" -> {', '.join(actions)}" if actions else ""))
+    return bool(actions)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=f'Adds or removes the "{LABEL}" label.')
+    parser = argparse.ArgumentParser(
+        description=f'Adds or removes the "{LABEL}" label and a comment saying what\'s wrong.')
     parser.add_argument("numbers", nargs="*", type=int, help="the issues to check")
     parser.add_argument("--all", action="store_true", help="check every open issue")
     parser.add_argument("--dry-run", action="store_true", help="only print what would change")
@@ -210,15 +276,11 @@ def main() -> None:
 
     templates = load_templates()
     issues = fetch_open_issues() if args.all else [fetch_issue(number) for number in args.numbers]
-    changes = plan_changes(issues, templates)
-    added = sum(changes.values())
-    removed = len(changes) - added
+    changed = sum(check_issue(issue, templates, args.dry_run) for issue in issues)
     if args.dry_run:
-        print(f"\nDry run, nothing changed. Would add the label to {added}, "
-              f"remove it from {removed}.")
-        return
-    apply_changes(changes)
-    print(f"\nAdded the label to {added}, removed it from {removed}.")
+        print(f"\nDry run, nothing changed. Would change {changed} of {len(issues)} issues.")
+    else:
+        print(f"\nChanged {changed} of {len(issues)} issues.")
 
 
 if __name__ == "__main__":

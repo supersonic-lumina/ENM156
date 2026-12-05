@@ -9,7 +9,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from check_issues import Field, find_problems, load_templates, review  # noqa: E402
+from check_issues import (  # noqa: E402
+    MARKER, Field, Template, find_problems, load_templates, review)
 
 TASK = (Field("Context", True, 10), Field("Steps", True, 20), Field("Done when", True, 20),
         Field("Depends on", False, 1))
@@ -63,8 +64,8 @@ def test_templates() -> None:
         (folder / "config.yml").write_text("blank_issues_enabled: false\n")
         (folder / "question.yml").write_text(CHORE_FORM.replace("type: Chore\n", ""))
         (folder / "chore.yml").write_text(CHORE_FORM)
-        expected = (Field("What", True, 5), Field("Where", True, 1), Field("Notes", False, 1))
-        check(load_templates(folder) == {"chore": expected},
+        fields = (Field("What", True, 5), Field("Where", True, 1), Field("Notes", False, 1))
+        check(load_templates(folder) == {"chore": Template("Chore", "chore.yml", fields)},
               "forms are read by type, skipping config.yml, forms without a type and markdown")
 
         (folder / "chore_copy.yml").write_text(CHORE_FORM)
@@ -78,7 +79,8 @@ def test_templates() -> None:
     templates = load_templates()
     check({"bug", "feature", "task"} <= templates.keys(),
           "the real forms cover Bug, Feature and Task")
-    for issue_type, fields in templates.items():
+    for issue_type, template in templates.items():
+        fields = template.fields
         answers = {field.label: "x" * field.min_length for field in fields}
         check(find_problems(fields, form_body(answers)) == [],
               f"{issue_type}: answers exactly min_length long pass")
@@ -136,17 +138,30 @@ def test_sections() -> None:
 
 def test_review() -> None:
     """Issues as GitHub's API returns them: no type is null, and so can the body be."""
-    templates = {"task": TASK}
-    check(review({"type": {"name": "Task"}, "body": form_body(FILLED)}, templates)
-          == (False, "(Task) ok"), "a filled-in Task doesn't get the label")
-    check(review({"type": {"name": "Task"}, "body": None}, templates)
-          == (True, "(Task) Context: missing; Steps: missing; Done when: missing"),
-          "a Task without a description gets the label")
-    check(review({"type": None, "body": ""}, templates) == (False, "(no type) not checked"),
+    templates = {"task": Template("Task", "task.yml", TASK)}
+    url = "https://github.com/owner/repo/issues/6"
+
+    def issue(issue_type: str | None, body: str | None) -> dict:
+        return {"type": issue_type and {"name": issue_type}, "body": body, "html_url": url}
+
+    check(review(issue("Task", form_body(FILLED)), templates) == (None, "(Task) ok"),
+          "a filled-in Task gets no comment and no label")
+    check(review(issue(None, None), templates) == (None, "(no type) not checked"),
           "an issue without a type isn't checked")
-    check(review({"type": {"name": "Epic"}, "body": ""}, templates)
-          == (False, "(Epic) not checked"),
+    check(review(issue("Epic", ""), templates) == (None, "(Epic) not checked"),
           "an issue whose type has no form isn't checked")
+
+    comment, line = review(issue("Task", "### Context\n\nToo short"), templates)
+    check(line == "(Task) Context: 9 characters, needs at least 10; Steps: missing; "
+                  "Done when: missing", "the log line lists every problem")
+    link = ("[Task template]"
+            "(https://github.com/owner/repo/blob/HEAD/.github/ISSUE_TEMPLATE/task.yml)")
+    items = ("- **Context**: 9 characters, needs at least 10\n"
+             "- **Steps**: missing\n"
+             "- **Done when**: missing")
+    check(comment is not None and comment.startswith(MARKER) and link in comment
+          and items in comment and "`### Context`" in comment,
+          "the comment starts with the marker, links the template and lists every problem")
 
 
 def main() -> None:
