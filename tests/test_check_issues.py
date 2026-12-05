@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from check_issues import Field, find_problems, load_templates  # noqa: E402
+from check_issues import Field, find_problems, load_templates, review  # noqa: E402
 
 TASK = (Field("Context", True, 10), Field("Steps", True, 20), Field("Done when", True, 20),
         Field("Depends on", False, 1))
@@ -134,9 +134,25 @@ def test_sections() -> None:
           == [("Steps", "empty")], "a section with only an HTML comment is empty")
 
 
+def test_review() -> None:
+    """Issues as GitHub's API returns them: no type is null, and so can the body be."""
+    templates = {"task": TASK}
+    check(review({"type": {"name": "Task"}, "body": form_body(FILLED)}, templates)
+          == (False, "(Task) ok"), "a filled-in Task doesn't get the label")
+    check(review({"type": {"name": "Task"}, "body": None}, templates)
+          == (True, "(Task) Context: missing; Steps: missing; Done when: missing"),
+          "a Task without a description gets the label")
+    check(review({"type": None, "body": ""}, templates) == (False, "(no type) not checked"),
+          "an issue without a type isn't checked")
+    check(review({"type": {"name": "Epic"}, "body": ""}, templates)
+          == (False, "(Epic) not checked"),
+          "an issue whose type has no form isn't checked")
+
+
 def main() -> None:
     test_templates()
     test_sections()
+    test_review()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
 
