@@ -45,7 +45,7 @@ body:
     id: commit
     attributes:
       label: Commit
-      description: The commit you ran. Get it with git rev-parse --short HEAD.
+      description: The commit you ran. Get it with `git rev-parse --short HEAD`.
       placeholder: a1b2c3d
     validations:
       required: true
@@ -68,7 +68,7 @@ body:
     id: device
     attributes:
       label: Device
-      description: 'What the run actually used, shown in the "Using device: …" line at the start.'
+      description: What the run actually used, shown in the `Using device:` line at the start.
       options:
         - NVIDIA GPU (CUDA)
         - AMD GPU (ROCm)
