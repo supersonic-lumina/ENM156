@@ -22,7 +22,8 @@ Handling them would add a lot of unnecessary code here, and they will probably n
 2. Unclosed comments:
     <!-- at the start of a line thats never closed hides the rest of the description on GitHub.
 
-Needs the GitHub CLI (gh), logged in:
+.github/workflows/check-issues.yml runs this when an issue changes. To run it yourself
+you need the GitHub CLI (gh), logged in. Without --dry-run, changes are made as you.
 
   .venv/bin/python .github/scripts/check_issues.py 63 64           check these issues
   .venv/bin/python .github/scripts/check_issues.py --all --dry-run  every open issue, change nothing
