@@ -26,3 +26,6 @@ old_runs/
 
 # Datasets (see docs/datasets.md)
 data/
+
+# nix
+shell.nix
