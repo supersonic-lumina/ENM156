@@ -23,7 +23,6 @@ from .features import (analysis, apply_mask, compress, decompress, frame_spectru
                        front_padding, magnitude, pool_long_mag, synthesis, to_frames, widest_window)
 from .filterbank import load_filterbank
 
-OUTPUTS = ("magnitude", "mask", "complex_mask")
 OUT_ACTIVATIONS = {"magnitude": "relu", "mask": "sigmoid", "complex_mask": None}
 
 
@@ -56,16 +55,12 @@ def n_freq(cfg):
 
 
 def is_complex(cfg):
-    output = cfg["model"]["output"]
-    if output not in OUTPUTS:
-        raise SystemExit(f"model.output must be one of {OUTPUTS}, got {output!r}")
-    return output == "complex_mask"
+    return cfg["model"]["output"] == "complex_mask"
 
 
 def out_activation(cfg):
     """What the model's last layer goes through: magnitudes are non-negative,
     a mask lies in 0..1, a complex mask is unbounded."""
-    is_complex(cfg)  # checks model.output
     return OUT_ACTIVATIONS[cfg["model"]["output"]]
 
 

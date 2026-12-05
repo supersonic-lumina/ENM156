@@ -17,7 +17,7 @@ import random
 
 import torch
 
-from denoiser.config import (add_config_args, describe_device, get_device, load_config,
+from denoiser.config import (UNCHECKED, add_config_args, describe_device, get_device, load_config,
                              log_output, print_config, resolve_path, save_run_config)
 from denoiser.data import (load_crops, load_pairs, random_crops, sample_ladder, split_files,
                            swap_in_clean)
@@ -95,7 +95,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     add_config_args(ap)
-    cfg = load_config(ap.parse_args().set)
+    args = ap.parse_args()
+    cfg = load_config(args.set)
     tr, sr = cfg["train"], cfg["data"]["sample_rate"]
     out_dir = resolve_path(tr["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -107,7 +108,7 @@ def main():
     device = get_device(cfg)
     print(f"Using device: {describe_device(device)}")
     rate_weight = cfg["snn"]["rate_weight"]
-    model, cfg = initial_model(cfg, device, cfg["pesq"]["init_from"])
+    model, cfg = initial_model(cfg, device, cfg["pesq"]["init_from"], checked=UNCHECKED not in args.set)
     cfg["snn"]["rate_weight"] = rate_weight  # a setting of the loss, not of the checkpoint's model
     save_run_config(cfg, out_dir / "config.toml")  # after initial_model: with init_from, its model settings
     print_config(cfg, ("stft", "model", *(("snn",) if cfg["model"]["type"] == "snn" else ()), "train", "pesq"))

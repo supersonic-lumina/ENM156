@@ -1,25 +1,38 @@
 """
 Checks the settings files, without a dataset:
   - --config and --set apply in the order given; a missing file is an error
+  - an unknown setting or section is refused, naming where it came from and
+    suggesting the closest real name
+  - a value of the wrong type, outside its choices or limits is refused,
+    naming where it came from
+  - --unchecked-settings turns the refusals into warnings for one run
+  - a checkpoint with values SETTINGS doesn't allow is refused, unless unchecked
   - a run's config.toml loads back to the same settings, except the machine
     and output settings, which it lists as comments instead
+  - SETTINGS (denoiser/config.py) and config.toml list the same settings, and
+    every default is valid
   - every file in experiments/ loads and only sets keys config.toml knows
   - the log starts with the command
 
   .venv/bin/python tests/test_config.py
 """
 import argparse
+import contextlib
 import copy
+import io
 import sys
 import tempfile
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
+import torch
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from denoiser.config import (MACHINE_SETTINGS, OUTPUT_SETTINGS, add_config_args, load_config,  # noqa: E402
-                             read_toml, save_run_config)
+from denoiser.config import (MACHINE_SETTINGS, OUTPUT_SETTINGS, SETTINGS, UNCHECKED,  # noqa: E402
+                             add_config_args, check_value, load_config, read_toml, save_run_config)
+from denoiser.model import load_checkpoint, make_model, save_checkpoint  # noqa: E402
 
 failures: list[str] = []
 
@@ -44,6 +57,15 @@ def refused(fn: Callable[[], object]) -> bool:
     return False
 
 
+def refusal(fn: Callable[[], object]) -> str:
+    """The message `fn` stops with, or "" if it doesn't stop."""
+    try:
+        fn()
+    except SystemExit as e:
+        return str(e.code)
+    return ""
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -55,6 +77,84 @@ def main() -> None:
         check(cfg["train"]["epochs"] == 7, "--config after --set wins")
         check(refused(lambda: parse(["--config", str(tmp / "missing.toml")])), "a missing --config file is an error")
         check(refused(lambda: parse(["--config", ""])), "an empty --config path is an error")
+
+        # unknown settings are refused, naming where they came from, with the closest real name
+        message = refusal(lambda: parse(["--set", "train.epoch=5"]))
+        check("unknown setting train.epoch (from --set train.epoch=5); did you mean train.epochs?" in message,
+              "a typo in --set is refused with a suggestion")
+        typo = tmp / "typo.toml"
+        typo.write_text("[train]\nlr_shedule = \"wsd\"\n")
+        message = refusal(lambda: parse(["--config", str(typo)]))
+        check(f"(from --config {typo})" in message and "did you mean train.lr_schedule?" in message,
+              "a typo in a --config file is refused, naming the file")
+        check("did you mean [model]?" in refusal(lambda: parse(["--set", "modle.hidden=[8]"])),
+              "a typo in the section name gets a suggestion too")
+        check("unknown section [nosuch]" in refusal(lambda: parse(["--set", "nosuch.key=1"])),
+              "an unknown section is refused")
+        check("not a [section]" in refusal(lambda: parse(["--set", "train.epochs={ a = 1 }"])),
+              "a table where a single setting belongs is refused")
+        message = refusal(lambda: parse(["--set", "train.epoch=5", "--set", "stft.hopp=64"]))
+        check("train.epoch" in message and "stft.hopp" in message, "every unknown setting is listed at once")
+        check(parse(["--set", "train.epochs=5"])["train"]["epochs"] == 5, "a valid --set still works")
+
+        # values SETTINGS doesn't allow are refused, naming where they came from
+        message = refusal(lambda: parse(["--set", "train.epochs=ten"]))
+        check("train.epochs must be int, got 'ten' (str) (from --set train.epochs=ten)" in message,
+              "a value of the wrong type is refused")
+        check("must be int" in refusal(lambda: parse(["--set", "train.epochs=true"])),
+              "true/false is refused for a number")
+        check("must be bool" in refusal(lambda: parse(["--set", "stft.causal=1"])),
+              "a number is refused for true/false")
+        check(parse(["--set", "train.lr=1"])["train"]["lr"] == 1, "a whole number is accepted for a float")
+        check("must be one of 'mlp', 'tcn', 'snn'" in refusal(lambda: parse(["--set", "model.type=rnn"])),
+              "a value outside the choices is refused, listing them")
+        check("must be at most 1" in refusal(lambda: parse(["--set", "train.clean_share=1.5"])),
+              "a value above its maximum is refused")
+        check(all("must be a finite number" in refusal(lambda v=v: parse(["--set", f"train.clean_share={v}"]))
+                  for v in ("nan", "inf", "-inf")), "nan and inf are refused")
+        check("must be at most 1" in refusal(lambda: parse(["--set", "train.clean_share=1" + "0" * 400])),
+              "an int too big for a float is refused, not a crash")
+        check("must be at least 1" in refusal(lambda: parse(["--set", "model.hidden=[256, 0]"])),
+              "a list element below its minimum is refused")
+        check("model.hidden[1] must be int" in refusal(lambda: parse(["--set", "model.hidden=[256, 1.5]"])),
+              "a list element of the wrong type is refused")
+        check("train.lr must be greater than 0" in refusal(lambda: parse(["--set", "train.lr=0"])),
+              "a value its check function refuses is refused")
+        check(parse(["--set", "filterbank.max_train=\"\""])["filterbank"]["max_train"] == "",
+              "\"\" is accepted where a setting allows it")
+        bad_value = tmp / "bad_value.toml"
+        bad_value.write_text("[train]\nbatch_size = 0\n")
+        check(f"(from --config {bad_value})" in refusal(lambda: parse(["--config", str(bad_value)])),
+              "a bad value in a --config file is refused, naming the file")
+
+        # --unchecked-settings: the same problems, only as warnings, for this run
+        check("run with --unchecked-settings" in refusal(lambda: parse(["--set", "train.epoch=5"])),
+              "a refusal says how to try the setting anyway")
+        warnings = io.StringIO()
+        with contextlib.redirect_stderr(warnings):
+            cfg = parse(["--set", "train.epoch=5", "--unchecked-settings", "--set", "train.lr=0"])
+        check(cfg["train"]["epoch"] == 5 and cfg["train"]["lr"] == 0,
+              "--unchecked-settings loads unknown settings and values SETTINGS doesn't allow")
+        check("unknown setting train.epoch" in warnings.getvalue() and "train.lr must be" in warnings.getvalue(),
+              "--unchecked-settings still prints every problem")
+        with contextlib.redirect_stderr(io.StringIO()):
+            check(load_config(["train.epoch=5", UNCHECKED])["train"]["epoch"] == 5,
+                  "UNCHECKED in load_config's list is the same as --unchecked-settings")
+
+        # a checkpoint holding a value SETTINGS doesn't allow: refused, unless --unchecked-settings
+        cfg = parse(["--set", "model.hidden=[8]"])
+        save_checkpoint(make_model(cfg), cfg, tmp / "model.pt")
+        checkpoint = torch.load(tmp / "model.pt", weights_only=True)
+        checkpoint["config"]["snn"]["init_gain"] = 0
+        torch.save(checkpoint, tmp / "model.pt")
+        check("snn.init_gain must be greater than 0" in refusal(
+                  lambda: load_checkpoint(tmp / "model.pt", cfg, torch.device("cpu"))),
+              "a checkpoint with a value SETTINGS doesn't allow is refused")
+        warnings = io.StringIO()
+        with contextlib.redirect_stderr(warnings):
+            stopped = refusal(lambda: load_checkpoint(tmp / "model.pt", cfg, torch.device("cpu"), checked=False))
+        check(not stopped and "snn.init_gain must be greater than 0" in warnings.getvalue(),
+              "with --unchecked-settings (checked=False) it loads, with a warning")
 
         # a run's config.toml: same settings back, minus machine and output settings
         cfg = parse(["--set", "train.epochs=3", "--set", "snn.hidden=[64, 32]", "--set", "model.type=\"snn\""])
@@ -77,6 +177,15 @@ def main() -> None:
               "--config with a run's config.toml repeats its settings, keeps your own data folders")
 
     defaults = read_toml(ROOT / "config.toml")
+    declared = {f"{s}.{k}" for s, keys in SETTINGS.items() for k in keys}
+    in_toml = {f"{s}.{k}" for s, keys in defaults.items() for k in keys}
+    check(declared == in_toml, "SETTINGS and config.toml have the same settings"
+          + (f" (only in SETTINGS: {sorted(declared - in_toml)}, only in config.toml: {sorted(in_toml - declared)})"
+             if declared != in_toml else ""))
+    invalid = [problem for s, keys in SETTINGS.items() for k, setting in keys.items() if k in defaults.get(s, {})
+               if (problem := check_value(f"{s}.{k}", defaults[s][k], setting))]
+    check(not invalid, "every default in config.toml is valid" + (f": {invalid}" if invalid else ""))
+
     for path in sorted((ROOT / "experiments").glob("*.toml")):
         unknown = [f"{s}.{k}" for s, keys in read_toml(path).items() for k in keys if k not in defaults.get(s, {})]
         check(not unknown and not refused(lambda: parse(["--config", str(path)])),

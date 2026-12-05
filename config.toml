@@ -1,12 +1,16 @@
-# Shared default settings. Don't put personal settings here: anything that
-# depends on your machine (dataset path, device, sizes that must fit your
-# VRAM) goes in config.local.toml, which overrides these keys and is
-# git-ignored. A single run can override either with --set, e.g.
+# Shared default settings, with what each one does. Which values each setting may
+# have (type, choices, limits) is in SETTINGS in denoiser/config.py: every run checks
+# this file, config.local.toml, --config and --set against it, and stops on an unknown
+# setting or a value it doesn't allow. A new setting goes in both places.
+# Don't put personal settings here: anything that depends on your machine (dataset path,
+# device, sizes that must fit your VRAM) goes in config.local.toml, which overrides these
+# keys and is git-ignored. A single run can override either with --set, e.g.
 #   .venv/bin/python train.py --set train.epochs=5 --set stft.causal=false
+# Relative paths, in any settings file, are relative to the repository root.
 
 [data]
 voicebank_dir = "data/VoiceBank-DEMAND-16k/data" # the VoiceBank-DEMAND parquets, used for every split
-                                                 # below left at ""; relative paths are relative to this file
+                                                 # below left at ""
 train_dir = "" # folder with train-*.parquet; "" = voicebank_dir
 val_dir = "" # folder with val-*.parquet; "" = voicebank_dir, which has none, so its test-*.parquet
              # (the test set itself) is used for validation
@@ -21,10 +25,11 @@ vram_fraction = 0.9 # share of the GPU's memory PyTorch may use: the rest is lef
                     # it runs on the same GPU (a full GPU freezes the screen); 1 = no limit
 
 [stft]
-n_fft = 512 # Samples per frame. Tradeoff between either time or frequency resolution
-hop = 128 # How many samples the frame window moves between frames (must be less than n_fft)
-long_factor = 0 # Extra input from a window n_fft * long_factor samples long; 0 = off
-causal = true # Frames only see the past (needed live); false = centred frames
+n_fft = 512 # samples per frame: more = finer frequency resolution, coarser time resolution
+hop = 128 # samples between the starts of two frames; below n_fft, so the windows overlap (any such
+          # hop works: the inverse STFT divides by the windows' overlap); n_fft / 4 is common
+long_factor = 0 # extra input from a window n_fft * long_factor samples long; 0 = off
+causal = true # frames only see the past (needed live); false = centred frames
 
 [model]
 type = "mlp" # "mlp" (Multilayer Perceptron: each frame on its own), "tcn" (Temporal Convolutional Network: convolutions over the past frames, see [tcn])
@@ -35,7 +40,8 @@ compress = 0.3 # complex_mask only: magnitude exponent, squeezes the range like 
 mag_weight = 0.7 # complex_mask only: loss weight of magnitude vs real/imag MSE
 mag_input = true # complex_mask only: also give the model the log1p magnitude, not just real/imag
 mask_bound = 1.0 # complex_mask only: soft limit (tanh) on the mask's size, phase stays free; it acts on
-                 # the compressed spectrum, so 1.5 allows a gain of 1.5 ** (1 / compress) ~ 3.9; 0 = no limit
+                 # the compressed spectrum, so the gain stays below mask_bound ** (1 / compress): 1.0 never
+                 # amplifies, 1.5 allows ~3.9 with compress = 0.3; 0 = no limit
 filterbank = "" # a filterbank.pt from train_filterbank.py: its frozen encoder/decoder replaces the STFT
                 # (needs output = "mask"; train_pesq.py without the MSE term, not train.py or streaming)
 
@@ -49,7 +55,7 @@ dilations = [1, 2, 4, 8, 16, 32] # one residual block each; sees 1 + (kernel - 1
 # the next layer, then a readout layer that doesn't spike. One time step per frame unless steps_per_frame > 1
 hidden = [256, 256, 256] # neurons of each spiking layer
 recurrent = false # each layer also gets its own spikes of the step before
-decay = 0.5 # share of a neuron's membrane potential kept per time step, at the start; 0 = no memory
+decay = 0.5 # share of a neuron's membrane potential kept per time step, at the start; 0..1, 0 = no memory
 readout_decay = 0.5 # the same for the readout layer: higher = smoother output over time
 learn_decay = true # every neuron learns its own decay
 threshold = 1.0 # membrane potential at which a neuron spikes
@@ -69,11 +75,12 @@ lr_schedule = "wsd" # how the lr changes, set per batch: "step" (StepLR, below) 
                      # checkpoint from the stable part is a fine place to continue or branch from)
 warmup_steps = 250 # both: batches at the start where the lr rises linearly from ~0 to lr; ~1000 for a long run
 lr_step = 0 # step: every this many epochs the lr is multiplied by lr_gamma; 0 = constant lr
-lr_gamma = 0.5
+lr_gamma = 0.5 # step: what the lr is multiplied by every lr_step epochs
 decay_share = 0.5 # wsd: the last share (0..1) of all batches, where the lr decays; 0.1-0.2 is typical
 lr_end = 1e-5 # wsd: the lr at the last batch
-batch_size = 128 # frames per batch (crops per batch = batch_size / crop_frames)
-crop_frames = 1 # consecutive frames per training example; 1 is fine for the mlp, tcn wants ~100-300
+batch_size = 128 # train.py: frames per batch (crops per batch = batch_size / crop_frames); train_pesq.py
+                 # uses pesq.batch_size
+crop_frames = 1 # train.py: consecutive frames per training example; 1 is fine for the mlp, tcn wants ~100-300
 max_train = 0 # clips; 0 = all (VoiceBank: 11572). All clips are held in RAM
 max_val = 256 # validation clips; 0 = all (VoiceBank: its 824 test clips)
 train_every = 1 # train_pesq.py: use each Nth training clip only (the files are sorted by speaker,
@@ -111,7 +118,7 @@ output_dir = "runs/filterbank"
 
 [mix]
 # denoiser/make_mixtures.py: writes fixed-length train/val mixtures for data.train_dir / data.val_dir.
-# Relative paths are relative to this file; set your own in config.local.toml.
+# Set your own paths in config.local.toml.
 vctk_dir = "data/VCTK-Corpus-0.92" # holds speaker-info.txt and wav48_silence_trimmed/
 demand_dir = "data/DEMAND-16k" # one folder per environment, each with ch01.wav (16 kHz)
 voicebank_logs = "data/VoiceBank-DEMAND-16k/logfiles" # log_trainset_28spk.txt, log_testset.txt
@@ -128,16 +135,17 @@ val_noise_share = 0.1 # share of each noise kept for validation only
 pause_min = 0.05 # seconds of an utterance's own silence kept at each end when joining (random in between)
 pause_max = 0.25
 crossfade = 0.05 # seconds; voicebank recipe: crossfade between joined noise pieces
-seed = 0
+seed = 0 # picks the validation speakers and draws every mixture (and the voicebank recipe's noise split);
+         # same seed = same files
 
 [pesq]
 # train_pesq.py: loss = PESQ loss + mse_weight * MSE / mse_scale + stoi_weight * (1 - STOI) / stoi_scale
 # The scales are typical values of each term, so a weight of 1 makes that term count about as much
 # as the PESQ loss (~1). MSE is train.py's frame loss and keeps the spectrum close to the clean one;
 # STOI keeps speech intelligible. PESQ alone tends to remove noise at the cost of a thin, tinny sound.
-mse_weight = 1 # 1 or 0 is on or off
+mse_weight = 1 # 0 = off; any other value scales the term, e.g. 0.25 = a quarter of the PESQ loss
 mse_scale = 0.003
-stoi_weight = 1 # 1 or 0 is on or off
+stoi_weight = 1 # 0 = off; the same as mse_weight
 stoi_scale = 0.06
 init_from = "" # train_pesq.py: the model.pt to fine-tune (separate from train.init_from); "" = start fresh
 batch_size = 8 # clips per batch
