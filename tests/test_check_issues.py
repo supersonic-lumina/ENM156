@@ -105,7 +105,10 @@ def test_sections() -> None:
     check(find_problems(TASK, form_body(FILLED | {"Context": "Too short"}))
           == [("Context", "9 characters, needs at least 10")],
           "a section shorter than min_length is caught")
-    depends = FILLED | {"Done when": "", "Depends on": "#58, which changes how settings work"}
+    windows = form_body(FILLED | {"Context": "Too\nshort"}).replace("\n", "\r\n")
+    check(find_problems(TASK, windows) == [("Context", "9 characters, needs at least 10")],
+          "a Windows line break counts as one character")
+    depends =FILLED | {"Done when": "", "Depends on": "#58, which changes how settings work"}
     check(find_problems(TASK, form_body(depends)) == [("Done when", "empty")],
           "a section ends at the heading of an optional field")
 
