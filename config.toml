@@ -2,7 +2,7 @@
 # depends on your machine (dataset path, device, sizes that must fit your
 # VRAM) goes in config.local.toml, which overrides these keys and is
 # git-ignored. A single run can override either with --set, e.g.
-#   .venv/bin/python train.py --set train.epochs=5 --set stft.causal=false
+#   .venv/bin/python train_pesq.py --set train.epochs=5 --set stft.causal=false
 
 [data]
 voicebank_dir = "data/VoiceBank-DEMAND-16k/data" # the VoiceBank-DEMAND parquets, used for every split
