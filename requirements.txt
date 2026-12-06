@@ -29,3 +29,6 @@ torch-stoi>=0.2     # only needed for the optional STOI loss term
 
 # --- Optional: plot_runs.py ---
 matplotlib>=3.8
+
+# --- Issue checks: .github/scripts/check_issues.py ---
+pyyaml>=6.0
