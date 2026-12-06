@@ -113,6 +113,32 @@ the problems are then only printed as warnings, for that run.
 .venv/bin/python compare_oracles.py --filterbank runs/filterbank/filterbank.pt
 ```
 
+With `--model`, `evaluate.py` also estimates what the denoiser would cost to
+run live, from operation counts per frame (`denoiser/snn/stats.py`), for every
+model type. With the defaults in config.toml (an MLP, so the numbers don't
+depend on the clips):
+
+```
+  cost, network:         295.6 M MACs/s; about 1360 uW
+  cost, STFT & features: 2.16 M ops/s (analysis 0.64, features 0.22, output 0.58, synthesis 0.72); about 10 uW
+  cost, total:           about 1369 uW (...)
+```
+
+A spiking network (`model.type = "snn"`) also shows neuron updates, synops
+with its spike rates, and bias adds on the network line.
+
+`network` is the model alone, the number older logs show. `STFT & features`
+is everything around it: the STFT (window and real FFT, also of the long
+window), the model's input features, applying its output to the noisy
+spectrum, and the inverse STFT with overlap-add; a real FFT of N points is
+counted as N·log2(N) multiply-adds. The pJ per operation type (MAC, synaptic
+operation, neuron update, FFT multiply-add, memory bit) are set in `[energy]`
+in config.toml. Their defaults are the usual 45 nm figures (Horowitz 2014):
+a convention for comparing networks with each other, not a measurement.
+Other code can add its own cost terms with
+`CostMeter.cost(cfg, terms={name: fn})`; they are printed and added to the
+total the same way.
+
 ### Plotting
 
 Training progress can be visualized and compared across multiple runs using the plotting script.
@@ -158,6 +184,7 @@ Or one at a time:
 .venv/bin/python tests/test_snn_neurons.py    # spiking neurons on hand-made inputs
 .venv/bin/python tests/test_snn_stream.py     # spiking network: live == offline == frame by frame
 .venv/bin/python tests/test_snn_stats.py      # operation counts against counts by hand
+.venv/bin/python tests/test_cost.py           # whole-pipeline cost, [energy], extra cost terms
 .venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
 .venv/bin/python tests/test_metrics.py        # PESQ / STOI and the PESQ loss on made-up speech
 .venv/bin/python tests/test_scripts.py        # every script end to end on a tiny fake dataset (~1 min)
@@ -195,7 +222,7 @@ types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
 | `denoiser/nets.py` | the networks (MLP, TCN) |
 | `denoiser/snn/neurons.py` | spiking neurons (leaky integrate-and-fire, leaky readout) |
 | `denoiser/snn/nets.py` | the spiking networks; settings in `[snn]` |
-| `denoiser/snn/stats.py` | operations per frame and the energy estimate `evaluate.py` prints |
+| `denoiser/snn/stats.py` | operations per frame of the network and the STFT around it, and the energy estimate `evaluate.py` prints (all model types; pJ per operation in `[energy]`) |
 | `denoiser/model.py` | building the configured network, checkpoints |
 | `denoiser/filterbank.py` | learned encoder/decoder that can replace the STFT (not used by the denoiser yet) |
 | `denoiser/stream.py` | live, chunk-by-chunk denoising |
