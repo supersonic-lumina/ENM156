@@ -1,4 +1,4 @@
-#Do not change the name to "Bug", GitHub hides templates whose name is 3 characters or shorter.
+# Do not change the name to "Bug", GitHub hides templates whose name is 3 characters or shorter.
 name: Bug report
 description: Something that's broken or doesn't work as expected.
 type: Bug
