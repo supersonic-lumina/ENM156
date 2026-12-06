@@ -82,7 +82,8 @@ CostTerm = Callable[[nn.Module, Config, Optional[list[float]]], Optional[dict[st
 def energy_table(cfg: Optional[Config] = None) -> dict[str, float]:
     """pJ per operation type: ENERGY_PJ, overridden by cfg["energy"]."""
     table = dict(ENERGY_PJ)
-    for key, value in ((cfg or {}).get("energy") or {}).items():
+    overrides = cfg.get("energy", {}) if cfg else {}
+    for key, value in overrides.items():
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             raise SystemExit(f"energy.{key} must be a number (pJ per operation), got {value!r}")
         table[key] = float(value)
