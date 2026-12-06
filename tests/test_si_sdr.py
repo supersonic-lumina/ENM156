@@ -23,24 +23,24 @@ def check(ok: bool, description: str) -> None:
         failures.append(description)
 
 
-def main():
+def main() -> None:
     x = np.array([1.0, -2.0, 3.0, -1.0])
     noise = np.array([0.2, -0.3, 0.1, 0.4])
 
-    # 1. A perfect estimate should have a very high SI-SDR.
+    # A perfect estimate should have a very high SI-SDR.
     perfect = compute_si_sdr(x, x)
     check(perfect > 100, "perfect signal has high SI-SDR")
 
-    # 2. Doubling the estimated signal should not change SI-SDR.
+    # Doubling the estimated signal should not change SI-SDR.
     doubled = compute_si_sdr(x, 2 * x)
     check(np.isclose(perfect, doubled), "scale invariance: perfect signal")
 
-    # 3. Scaling a noisy estimate should not change SI-SDR.
+    # Scaling a noisy estimate should not change SI-SDR.
     noisy = compute_si_sdr(x, x + noise)
     scaled_noisy = compute_si_sdr(x, 3 * (x + noise))
     check(np.isclose(noisy, scaled_noisy), "scale invariance: noisy signal")
 
-    # 4. More noise should give a lower SI-SDR.
+    # More noise should give a lower SI-SDR.
     light_noise = compute_si_sdr(x, x + 0.1 * noise)
     heavy_noise = compute_si_sdr(x, x + 2.0 * noise)
     check(light_noise > heavy_noise, "more noise gives lower SI-SDR")
@@ -48,7 +48,7 @@ def main():
     # A DC offset should not change SI-SDR because the means are removed.
     check(np.isclose(compute_si_sdr(x, x + noise + 0.5), noisy), "DC offset is ignored")
 
-    # 5. A silent reference has undefined SI-SDR.
+    # A silent reference has undefined SI-SDR.
     silent = np.zeros(4)
     result = compute_si_sdr(silent, silent)
     check(np.isnan(result), "silent reference returns nan")
@@ -64,18 +64,14 @@ def main():
     check(np.isclose(np.mean(improvements), 5.0), "SI-SDRi is the mean improvement across clips")
 
     # A silent estimate should not produce an invalid division.
-    x = np.array([1.0, -2.0, 3.0, -1.0])
-    silent_estimate = np.zeros_like(x)
-
-    result = compute_si_sdr(x, silent_estimate)
-
+    result = compute_si_sdr(x, np.zeros_like(x))
     check(np.isfinite(result) and result < 0, "silent estimate has a low finite SI-SDR")
 
     # Test that evaluate_model returns SI-SDRi correctly.
     clean = np.array([1.0, -2.0, 3.0, -1.0])
     noisy = clean + np.array([0.2, -0.3, 0.1, 0.4])
 
-    def fake_score_pair(reference, estimate):
+    def fake_score_pair(reference: np.ndarray, estimate: np.ndarray) -> dict[str, float]:
         return {"si_sdr": compute_si_sdr(reference, estimate)}
 
     # Replace the real scoring workers with a lightweight test version.

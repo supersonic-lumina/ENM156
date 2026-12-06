@@ -64,21 +64,23 @@ METRICS = ("si_sdr", "pesq", "stoi", "estoi", "csig", "cbak", "covl", "ssnr")
 
 
 def compute_si_sdr(clean: Wave, est: Wave) -> float:
-    """Scale-invariant SDR in dB (Le Roux et al. 2019), both signals with their mean removed."""
+    """Scale-invariant SDR in dB (Le Roux et al. 2019), both signals with their mean removed.
+    A silent reference has no defined score (nan). The result is limited to -120..120 dB,
+    so a silent or a perfect estimate gives a finite number."""
+    floor = 1e-12  # the smallest energy ratio reported: -120 dB
     length = min(len(clean), len(est))
     c = clean[:length] - clean[:length].mean()
     e = est[:length] - est[:length].mean()
 
     clean_energy = np.dot(c, c)
     if clean_energy == 0:
-        return float("nan")
-    target = np.dot(e, c) / clean_energy * c
-    eps = 1e-12
+        return math.nan
+    target = np.dot(e, c) / clean_energy * c  # the part of the estimate that is the clean signal
     target_energy = np.dot(target, target)
     error_energy = np.dot(e - target, e - target)
     if target_energy == 0:
-        return float(10 * np.log10(eps))
-    return float(10 * np.log10(target_energy / (error_energy + eps * target_energy)))
+        return float(10 * np.log10(floor))
+    return float(10 * np.log10(target_energy / (error_energy + floor * target_energy)))
 
 
 def score_pair(clean: Wave, est: Wave, sr: int = SAMPLE_RATE) -> Scores:
