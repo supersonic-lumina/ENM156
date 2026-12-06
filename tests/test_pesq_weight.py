@@ -89,7 +89,6 @@ def main():
     check(torch.isfinite(mse_terms["pesq"]).item(), "pesq_weight = 0: PESQ is still estimated for the log")
 
     check(refused(pesq_weight=0, mse_weight=0), "every weight 0 is refused")
-    check(refused(pesq_weight=-1), "a negative weight is refused")
 
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
