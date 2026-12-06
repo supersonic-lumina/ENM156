@@ -33,6 +33,7 @@ import functools
 import json
 import re
 import subprocess
+import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -188,8 +189,19 @@ def gh(*args: str) -> str:
     return result.stdout
 
 
-def fetch_issue(number: int) -> dict:
-    return json.loads(gh("api", f"{REPO}/issues/{number}"))
+def fetch_issue(number: int) -> dict | None:
+    """The issue, or None if it was deleted (HTTP 410). An issue can be deleted between
+    the event that starts the workflow and this run, which isn't an error. Any other
+    error, like 404 for a wrong number or repository, still stops the run."""
+    result = subprocess.run(["gh", "api", f"{REPO}/issues/{number}"],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+    if result.returncode == 0:
+        return json.loads(result.stdout)
+    if "(HTTP 410)" in result.stderr:
+        print(f"#{number} skipped: deleted")
+        return None
+    print(result.stderr, end="", file=sys.stderr)
+    raise subprocess.CalledProcessError(result.returncode, result.args)
 
 
 def fetch_open_issues() -> list[dict]:
@@ -276,7 +288,10 @@ def main() -> None:
         parser.error("give either issue numbers or --all")
 
     templates = load_templates()
-    issues = fetch_open_issues() if args.all else [fetch_issue(number) for number in args.numbers]
+    if args.all:
+        issues = fetch_open_issues()
+    else:
+        issues = [issue for number in args.numbers if (issue := fetch_issue(number)) is not None]
     changed = sum(check_issue(issue, templates, args.dry_run) for issue in issues)
     if args.dry_run:
         print(f"\nDry run, nothing changed. Would change {changed} of {len(issues)} issues.")
