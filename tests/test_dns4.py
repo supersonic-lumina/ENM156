@@ -153,7 +153,8 @@ def test_synthesize(tmp: Path) -> None:
           "a second run keeps the finished shards")
     again = tmp / "mix_again"
     synth(again, root)
-    check(all((again / n).read_bytes() == (out / n).read_bytes() for n in before), "the same seed gives the same shards")
+    same_bytes = all((again / n).read_bytes() == (out / n).read_bytes() for n in before)
+    check(same_bytes, "the same seed gives the same shards")
     for change, kwargs in (("clip length", {"seconds": 2.0}), ("seed", {"seed": 1})):
         try:
             synth(out, root, **kwargs)

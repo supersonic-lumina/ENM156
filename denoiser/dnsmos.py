@@ -48,6 +48,10 @@ class DNSMOS:
             raise SystemExit(f"DNSMOS model not found: {p} (see docs/datasets.md)")
         self.session = ort.InferenceSession(str(p), providers=["CPUExecutionProvider"])
 
+    def raw_scores(self, window: np.ndarray) -> np.ndarray:
+        """The model's three raw scores for one window of INPUT_LENGTH seconds."""
+        return self.session.run(None, {"input_1": window[None]})[0][0]
+
     def __call__(self, audio: np.ndarray) -> Scores:
         """audio: 1-D float array at 16 kHz -> {"SIG", "BAK", "OVRL"}."""
         audio = np.asarray(audio, dtype=np.float32).reshape(-1)
@@ -57,7 +61,7 @@ class DNSMOS:
         hops = int(np.floor(len(audio) / SAMPLE_RATE) - INPUT_LENGTH) + 1
         windows = [audio[i * SAMPLE_RATE: i * SAMPLE_RATE + n] for i in range(hops)]
         windows = [w for w in windows if len(w) == n]
-        raw = np.array([self.session.run(None, {"input_1": w[None]})[0][0] for w in windows])  # (windows, 3)
+        raw = np.array([self.raw_scores(w) for w in windows])  # (windows, 3): SIG, BAK, OVRL before the mapping
         return {k: float(np.mean(POLY[k](raw[:, j]))) for j, k in enumerate(KEYS)}
 
 

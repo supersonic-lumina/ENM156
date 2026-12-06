@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
 import os
 import random
 import signal
@@ -274,7 +275,9 @@ def extract(arch: Path, out: Path, parallel: int, watch: bool) -> int:
         return (out / ".done" / Path(blob).name).exists()
 
     def ready() -> list[Path]:
-        return [arch / blob for size, blob in archives if is_finished(arch, size, blob) and not is_done(blob)]
+        """The archives that are fully downloaded and not unpacked yet."""
+        return [arch / blob for size, blob in archives
+                if is_finished(arch, size, blob) and not is_done(blob)]
 
     failed: set[Path] = set()
     with ProcessPoolExecutor(parallel, initializer=os.nice, initargs=(15,)) as pool:
@@ -321,10 +324,14 @@ class Shard:
         return self.out / f"{self.split}-{self.index:05d}-of-{self.count:05d}.parquet"
 
 
-def plan_shards(n_clips: int, **settings) -> list[Shard]:
+def plan_shards(n_clips: int, **settings: object) -> list[Shard]:
     """The shards of one split: SHARD clips each, the last one the rest."""
-    count = max(1, -(-n_clips // SHARD))
-    return [Shard(index=i, count=count, clips=min(SHARD, n_clips - i * SHARD), **settings) for i in range(count)]
+    count = max(1, math.ceil(n_clips / SHARD))
+    shards = []
+    for index in range(count):
+        clips_left = n_clips - index * SHARD
+        shards.append(Shard(index=index, count=count, clips=min(SHARD, clips_left), **settings))
+    return shards
 
 
 def is_val(path: str) -> bool:
@@ -393,10 +400,13 @@ def mix_at(clean: np.ndarray, noise: np.ndarray, snr: float, level: float) -> tu
     clip-protection gain: 1 = none)."""
     from .make_mixtures import active_power
 
-    noise_gain = np.sqrt(active_power(clean, SAMPLE_RATE) / ((noise ** 2).mean() * 10 ** (snr / 10) + 1e-12))
+    tiny = 1e-12  # keeps the divisions finite for a silent noise file or a silent mixture
+    speech_power = active_power(clean, SAMPLE_RATE)
+    noise_power = (noise ** 2).mean()
+    noise_gain = np.sqrt(speech_power / (noise_power * 10 ** (snr / 10) + tiny))
     noisy = clean + noise_gain * noise
-    gain = 10 ** (level / 20) / np.sqrt((noisy ** 2).mean())
-    protect = min(1.0, 0.99 / (np.abs(noisy).max() * gain))
+    gain = 10 ** (level / 20) / np.sqrt((noisy ** 2).mean() + tiny)
+    protect = min(1.0, 0.99 / (np.abs(noisy).max() * gain + tiny))
     gain *= protect
     return (clean * gain).astype(np.float32), (noisy * gain).astype(np.float32), float(protect)
 
