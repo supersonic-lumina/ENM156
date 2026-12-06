@@ -58,9 +58,6 @@ class CombinedLoss:
     def __init__(self, cfg: dict, device: torch.device, sample_rate: int) -> None:
         self.cfg, self.p = cfg, cfg["pesq"]
         weights = {name: self.p[name] for name in LOSS_WEIGHTS}
-        negative = [f"pesq.{name} = {w}" for name, w in weights.items() if w < 0]
-        if negative:
-            raise SystemExit(f"Loss weights can't be negative: {', '.join(negative)}")
         if not any(weights.values()):
             raise SystemExit(f"{', '.join('pesq.' + name for name in LOSS_WEIGHTS)} are all 0: nothing to train on")
         self.pesq_weight = weights["pesq_weight"]
