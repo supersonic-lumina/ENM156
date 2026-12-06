@@ -1,9 +1,11 @@
 """
-Checks train_pesq.py's pesq.pesq_weight: the default (1) gives the same loss
-as before, the weight scales the PESQ term, 0 trains on the other terms only
-(MSE-only training with mse_weight = 1, stoi_weight = 0) while PESQ is still
-logged, and negative or all-zero weights are refused. Runs on random audio
-with a small TCN on the CPU.
+Checks `train_pesq.py`'s `pesq.pesq_weight`, with the STOI term off:
+  - the default, 1, gives the same loss as before the setting existed
+  - 2 doubles the PESQ term
+  - 0 leaves only the MSE term, the model still learns, and PESQ is still
+    estimated for the log
+  - all weights 0 is refused
+Runs on random audio with a small TCN on the CPU.
 
   .venv/bin/python tests/test_pesq_weight.py
 """
