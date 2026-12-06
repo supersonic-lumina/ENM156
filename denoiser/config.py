@@ -217,6 +217,13 @@ SETTINGS: dict[str, dict[str, Setting]] = {
         "crop_seconds": Setting(float, check=positive),
         "crop_step": Setting(float, check=positive),
     },
+    "energy": {  # pJ per operation, for evaluate.py's cost estimate (denoiser/snn/stats.py)
+        "mac": Setting(float, minimum=0),
+        "synop": Setting(float, minimum=0),
+        "neuron_update": Setting(float, minimum=0),
+        "fft_mac": Setting(float, minimum=0),
+        "memory_bit": Setting(float, minimum=0),
+    },
 }
 
 

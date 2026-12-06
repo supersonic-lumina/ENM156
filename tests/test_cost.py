@@ -20,11 +20,11 @@ from denoiser.snn.stats import (ENERGY_PJ, PJ_PER_MAC, WEIGHT_BITS, CostMeter, c
                                 macs_per_frame, pipeline_ops)
 
 
-def close(a, b):
+def close(a: float, b: float) -> bool:
     return abs(a - b) < 1e-6 * max(1, abs(b))
 
 
-def config(**sections):
+def config(**sections: dict) -> dict:
     """config.toml's defaults (not config.local.toml, so the numbers don't
     depend on personal settings), with small networks and `sections` merged in."""
     cfg = read_toml(ROOT / "config.toml")
@@ -35,7 +35,7 @@ def config(**sections):
     return merge(cfg, copy.deepcopy(sections))
 
 
-def measured(model, cfg):
+def measured(model: torch.nn.Module, cfg: dict) -> CostMeter:
     """A CostMeter that has seen one clip (a spiking model needs its spikes)."""
     meter = CostMeter(model.eval())
     with torch.no_grad():
@@ -44,7 +44,7 @@ def measured(model, cfg):
     return meter
 
 
-def main():
+def main() -> None:
     torch.manual_seed(0)
     checks = {}
 
@@ -104,7 +104,7 @@ def main():
     # an extra cost term is printed and added to the total; it sees the spikes of a spiking model
     seen = {}
 
-    def dummy(model, cfg, per_frame_spikes):
+    def dummy(model: torch.nn.Module, cfg: dict, per_frame_spikes: list[float] | None) -> dict[str, float]:
         seen[cfg["model"]["type"]] = per_frame_spikes
         return {"ops": 100, "pj": 7.0}
 
