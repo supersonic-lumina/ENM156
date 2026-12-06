@@ -20,7 +20,7 @@ Handling them would add a lot of unnecessary code here, and they will probably n
 1. Underlined headings:
     "Heading" with --- on the line below shows up as a heading on GitHub, but not handled here.
 2. Unclosed comments:
-    <!-- at the start of a line thats never closed hides the rest of the description on GitHub.
+    <!-- at the start of a line that's never closed hides the rest of the description on GitHub.
 
 .github/workflows/check-issues.yml runs this when an issue changes. To run it yourself
 you need the GitHub CLI (gh), logged in. Without --dry-run, changes are made as you.
