@@ -46,7 +46,8 @@ def model_for(cfg: dict) -> torch.nn.Module:
     return make_model(cfg)
 
 
-def run_loss(noisy: torch.Tensor, clean: torch.Tensor, **pesq: float):
+def run_loss(noisy: torch.Tensor, clean: torch.Tensor,
+             **pesq: float) -> tuple[torch.Tensor, dict[str, torch.Tensor], list[torch.Tensor]]:
     """The loss, its terms and the gradients of a fresh model."""
     cfg = config(**pesq)
     model = model_for(cfg)
@@ -64,7 +65,7 @@ def refused(**pesq: float) -> bool:
     return False
 
 
-def main():
+def main() -> None:
     torch.manual_seed(1)
     clean = 0.1 * torch.randn(2, 16000)
     noisy = clean + 0.05 * torch.randn(2, 16000)
