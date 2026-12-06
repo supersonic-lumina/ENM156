@@ -17,11 +17,11 @@ import sys
 
 import torch
 
-from denoiser.config import (add_config_args, describe_device, get_device, load_config,
+from denoiser.config import (UNCHECKED, add_config_args, describe_device, get_device, load_config,
                              log_output, print_config, resolve_path, save_run_config)
 from denoiser.data import (epoch_crops, gather_segments, load_pairs, release_freed_memory,
                            sample_ladder, split_files, stack_waves, swap_in_clean)
-from denoiser.model import CheckpointSaver, LrSchedule, describe_model, initial_model, save_checkpoint
+from denoiser.model import CheckpointSaver, LrSchedule, describe_model, initial_model
 from denoiser.pipeline import loss_fn, save_samples, segment_frames
 
 
@@ -61,7 +61,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     add_config_args(ap)
-    cfg = load_config(ap.parse_args().set)
+    args = ap.parse_args()
+    cfg = load_config(args.set)
     tr = cfg["train"]
     out_dir = resolve_path(tr["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -69,7 +70,8 @@ def main():
 
     device, audio_device = get_device(cfg), get_device(cfg, "audio_device")
     print(f"Using device: {describe_device(device)}, training audio on {audio_device}")
-    model, cfg = initial_model(cfg, device, tr["init_from"])  # before loading: it can set the stft
+    # before loading: the checkpoint can set the stft
+    model, cfg = initial_model(cfg, device, tr["init_from"], checked=UNCHECKED not in args.set)
     save_run_config(cfg, out_dir / "config.toml")  # after initial_model: with init_from, its model settings
     print_config(cfg, ("stft", "model", "train"))
     print(describe_model(cfg))
@@ -85,7 +87,7 @@ def main():
     print(f"  {sum(p.numel() for p in model.parameters()) / 1e6:.2f} M parameters")
     opt = torch.optim.Adam(model.parameters(), lr=tr["lr"])
 
-    saver = CheckpointSaver(tr["save_checkpoints"], out_dir, higher_is_better=False)
+    saver = CheckpointSaver(tr["save_checkpoints"], out_dir, higher_is_better=False, metric="val_loss")
     crop, history = tr["crop_frames"], model.context - 1
     crops_per_batch = max(1, tr["batch_size"] // crop)
     print(f"  crops of {crop} frames + {history} frames of history, {crops_per_batch} per batch")
@@ -114,8 +116,7 @@ def main():
               f"lr={lr:.1e}")
         saver.epoch_done(model, cfg, epoch, val_loss)
 
-    save_checkpoint(model, cfg, out_dir / "model.pt")
-    print(f"Saved model to {out_dir / 'model.pt'}")
+    saver.finish(model, cfg, out_dir / "model.pt", tr["epochs"], val_loss)
 
     if tr["num_samples"]:
         save_samples(model, sample_ladder(cfg), cfg, device, out_dir)

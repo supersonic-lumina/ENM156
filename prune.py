@@ -17,7 +17,7 @@ from pathlib import Path
 
 import torch
 
-from denoiser.config import add_config_args, get_device, load_config
+from denoiser.config import UNCHECKED, add_config_args, get_device, load_config
 from denoiser.data import load_pairs, split_files
 from denoiser.model import load_checkpoint, save_checkpoint
 from denoiser.pipeline import features
@@ -50,7 +50,7 @@ def main():
     args = ap.parse_args()
     cfg = load_config(args.set)
     device = get_device(cfg)
-    model, cfg = load_checkpoint(args.model, cfg, device)
+    model, cfg = load_checkpoint(args.model, cfg, device, checked=UNCHECKED not in args.set)
     if not isinstance(model, LIFNet):
         raise SystemExit("prune.py only handles model.type = \"snn\"")
 
