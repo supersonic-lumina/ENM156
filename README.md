@@ -160,6 +160,7 @@ Or one at a time:
 .venv/bin/python tests/test_snn_stats.py      # operation counts against counts by hand
 .venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
 .venv/bin/python tests/test_metrics.py        # PESQ / STOI and the PESQ loss on made-up speech
+.venv/bin/python tests/test_pesq_weight.py    # pesq.pesq_weight scales the PESQ term, 0 trains without it
 .venv/bin/python tests/test_scripts.py        # every script end to end on a tiny fake dataset (~1 min)
 ```
 
