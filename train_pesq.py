@@ -1,15 +1,18 @@
 """
-Trains the same denoiser as train.py, but with a PESQ loss on whole clips
-instead of MSE on frames; optionally mixed with train.py's MSE and a STOI
-loss (pesq.mse_weight, pesq.stoi_weight; see config.toml). With
-pesq.pesq_weight = 0 it trains without the PESQ loss, for example on MSE
-alone. Each batch is a piece of pesq.crop_seconds from a random start in each of a few clips;
-clips shorter than that are left out, so every batch has the same shape.
-The model runs on every frame, the output is turned back into audio and
-scored with a differentiable PESQ estimate against the clean piece. Model and STFT settings come from
-config.toml, like train.py; clips per batch is pesq.batch_size.
+Trains the same denoiser as `train.py`, but with a PESQ loss on whole clips
+instead of MSE on frames; optionally mixed with `train.py`'s MSE and a STOI
+loss (`pesq.mse_weight`, `pesq.stoi_weight`; see `config.toml`). With
+`pesq.pesq_weight = 0` it trains without the PESQ loss, for example on MSE
+alone. Each batch is a piece of pesq.crop_seconds from a random start in
+each of a few clips; clips shorter than that are left out, so every batch
+has the same shape. The model runs on every frame, the output is turned
+back into audio and scored with a differentiable PESQ estimate against the
+clean piece. Model and STFT settings come from `config.toml`, like `train.py`;
+clips per batch is `pesq.batch_size`.
 
   .venv/bin/python train_pesq.py --set train.output_dir=runs/pesq
+  .venv/bin/python train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0 \
+      --set train.output_dir=runs/mse   # MSE only
   .venv/bin/python train_pesq.py --set pesq.init_from=runs/x/model.pt --set train.lr=1e-4 \
       --set train.epochs=5 --set train.output_dir=runs/x_pesq     # fine-tune a trained model
 """
