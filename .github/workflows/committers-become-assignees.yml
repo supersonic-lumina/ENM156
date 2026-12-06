@@ -1,6 +1,6 @@
 name: Committers become assignees
 
-# Merge commits don't assign the committer, so if you solved a conflict to merge, assign yourself manually.
+# Merge commits don't assign the committer, so if you solved a merge conflict, assign yourself manually.
 on:
   pull_request:
     types: [opened, reopened, synchronize]
