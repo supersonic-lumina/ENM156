@@ -1,30 +1,241 @@
 """
-Settings come from config.toml (shared defaults), then config.local.toml
-(personal, git-ignored), then the command line: --config FILE (a TOML file of
-settings, e.g. one from experiments/ or a run's own config.toml) and --set
-section.key=value, applied in the order given.
+Settings layers, lowest precedence first:
+  1. config.toml (shared defaults)
+  2. config.local.toml (personal, git-ignored)
+  3. --config FILE and --set section.key=value, in the order given
 
-Every training run writes the settings it used to config.toml in its output
-folder (save_run_config), and its log starts with the exact command, so a run
-can be repeated or shared with --config runs/<run>/config.toml.
+Every layer is checked against SETTINGS: unknown settings and invalid values stop
+the run (SystemExit). --unchecked-settings only prints them as warnings, for one
+run, to try a setting before adding it to SETTINGS and config.toml. It is a flag,
+never a setting, so it can't stay on by mistake.
+
+A training run saves its settings to config.toml in its output folder, so
+--config runs/<run>/config.toml repeats its settings.
 """
+import argparse
+import difflib
 import json
+import math
 import os
 import shlex
 import sys
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any, TextIO
 
 import torch
 
-ROOT = Path(__file__).resolve().parent.parent
+
+@dataclass(frozen=True, slots=True)
+class Setting:
+    """Constraints on accepted values of a setting.
+      kind     type or tuple of types when several are allowed; float accepts int, int rejects bool
+      item     for a list: the type of each element
+      choices  tuple of allowed values for Enum-like behaviour
+      minimum  lowest value for a number, or each number in a list (inclusive)
+      maximum  highest value for a number, or each number in a list (inclusive)
+      check    checks any other handmade rule, returns a problem message or None"""
+    kind: type | tuple[type, ...]
+    item: type | None = None
+    choices: tuple[object, ...] | None = None
+    minimum: float | None = None
+    maximum: float | None = None
+    check: Callable[[Any], str | None] | None = None
+
+
+def _is_kind(value: object, kind: type | tuple[type, ...]) -> bool:
+    for k in kind if isinstance(kind, tuple) else (kind,):
+        if k is float:
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return True
+        elif k is int:
+            if isinstance(value, int) and not isinstance(value, bool):
+                return True
+        elif isinstance(value, k):
+            return True
+    return False
+
+
+def _kind_name(kind: type | tuple[type, ...]) -> str:
+    return " or ".join(k.__name__ for k in (kind if isinstance(kind, tuple) else (kind,)))
+
+
+def check_value(path: str, value: object, setting: Setting) -> str | None:
+    """What is wrong with `value` for the setting `path` ("section.key"), or None if it's valid."""
+    if not _is_kind(value, setting.kind):
+        return f"{path} must be {_kind_name(setting.kind)}, got {value!r} ({type(value).__name__})"
+    if isinstance(value, list) and setting.item is not None:
+        for i, element in enumerate(value):
+            if not _is_kind(element, setting.item):
+                return (f"{path}[{i}] must be {_kind_name(setting.item)}, "
+                        f"got {element!r} ({type(element).__name__})")
+    if setting.choices is not None and value not in setting.choices:
+        return f"{path} must be one of {', '.join(map(repr, setting.choices))}, got {value!r}"
+    for number in value if isinstance(value, list) else (value,):
+        if not isinstance(number, (int, float)) or isinstance(number, bool):
+            continue
+        if isinstance(number, float) and not math.isfinite(number):  # nan, inf; an int is always finite
+            return f"{path} must be a finite number, got {number!r}"
+        if setting.minimum is not None and number < setting.minimum:
+            return f"{path} must be at least {setting.minimum}, got {number!r}"
+        if setting.maximum is not None and number > setting.maximum:
+            return f"{path} must be at most {setting.maximum}, got {number!r}"
+    if setting.check is not None and (problem := setting.check(value)):
+        return f"{path} {problem}, got {value!r}"
+    return None
+
+
+def positive(value: float) -> str | None:
+    return None if value > 0 else "must be greater than 0"
+
+
+def blank_or_count(value: int | str) -> str | None:
+    """For a clip count where "" means all, like 0 does."""
+    return None if value == "" or isinstance(value, int) else 'must be a number or ""'
+
+
+MODEL_TYPES = ("mlp", "tcn", "snn")
+OUTPUTS = ("magnitude", "mask", "complex_mask")
+LR_SCHEDULES = ("step", "wsd")
+CHECKPOINT_MODES = (0, 1, 2, 3)
+
+# Every setting there is, by [section] and key, and the values it may hold.
+# The defaults, and what each setting does, are in config.toml.
+SETTINGS: dict[str, dict[str, Setting]] = {
+    "data": {
+        "voicebank_dir": Setting(str),
+        "train_dir": Setting(str),
+        "val_dir": Setting(str),
+        "test_dir": Setting(str),
+        "sample_rate": Setting(int, minimum=1),
+        "audio_cache": Setting(str),
+        "device": Setting(str),
+        "audio_device": Setting(str),
+        "vram_fraction": Setting(float, maximum=1, check=positive),
+    },
+    "stft": {
+        "n_fft": Setting(int, minimum=2),
+        "hop": Setting(int, minimum=1),
+        "long_factor": Setting(int, minimum=0),
+        "causal": Setting(bool),
+    },
+    "model": {
+        "type": Setting(str, choices=MODEL_TYPES),
+        "hidden": Setting(list, item=int, minimum=1),
+        "output": Setting(str, choices=OUTPUTS),
+        "compress": Setting(float, check=positive),
+        "mag_weight": Setting(float, minimum=0, maximum=1),
+        "mag_input": Setting(bool),
+        "mask_bound": Setting(float, minimum=0),
+        "filterbank": Setting(str),
+    },
+    "tcn": {
+        "channels": Setting(int, minimum=1),
+        "kernel": Setting(int, minimum=1),
+        "dilations": Setting(list, item=int, minimum=1),
+    },
+    "snn": {
+        "hidden": Setting(list, item=int, minimum=1),
+        "recurrent": Setting(bool),
+        "decay": Setting(float, minimum=0, maximum=1),  # the neurons clamp it to 0.0001..0.9999
+        "readout_decay": Setting(float, minimum=0, maximum=1),
+        "learn_decay": Setting(bool),
+        "threshold": Setting(float, check=positive),
+        "surrogate_slope": Setting(float, check=positive),
+        "steps_per_frame": Setting(int, minimum=1),
+        "skip": Setting(bool),
+        "norm": Setting(bool),
+        "init_gain": Setting(float, check=positive),
+        "spiking": Setting(bool),
+        "rate_weight": Setting(float, minimum=0),
+    },
+    "train": {
+        "epochs": Setting(int, minimum=1),
+        "lr": Setting(float, check=positive),
+        "lr_schedule": Setting(str, choices=LR_SCHEDULES),
+        "warmup_steps": Setting(int, minimum=0),
+        "lr_step": Setting(int, minimum=0),
+        "lr_gamma": Setting(float, check=positive),
+        "decay_share": Setting(float, minimum=0, maximum=1),
+        "lr_end": Setting(float, minimum=0),
+        "batch_size": Setting(int, minimum=1),
+        "crop_frames": Setting(int, minimum=1),
+        "max_train": Setting(int, minimum=0),
+        "max_val": Setting(int, minimum=0),
+        "train_every": Setting(int, minimum=1),
+        "val_every": Setting(int, minimum=1),
+        "seed": Setting(int, minimum=-1),
+        "clean_share": Setting(float, minimum=0, maximum=1),
+        "num_samples": Setting(int, minimum=0),
+        "output_dir": Setting(str),
+        "save_checkpoints": Setting(int, choices=CHECKPOINT_MODES),
+        "init_from": Setting(str),
+    },
+    "filterbank": {
+        "filters": Setting(int, minimum=1),
+        "kernel": Setting(int, minimum=1),
+        "stride": Setting(int, minimum=1),
+        "relu": Setting(bool),
+        "epochs": Setting(int, minimum=1),
+        "lr": Setting(float, check=positive),
+        "lr_end": Setting(float, check=positive),  # the lr decay divides by lr and takes a root
+        "batch_size": Setting(int, minimum=1),
+        "crop_seconds": Setting(float, check=positive),
+        "max_train": Setting((int, str), minimum=0, check=blank_or_count),
+        "max_val": Setting((int, str), minimum=0, check=blank_or_count),
+        "pesq_weight": Setting(float, minimum=0),
+        "output_dir": Setting(str),
+    },
+    "mix": {
+        "vctk_dir": Setting(str),
+        "demand_dir": Setting(str),
+        "voicebank_logs": Setting(str),
+        "vctk_mic": Setting(str, choices=("mic1", "mic2")),
+        "vctk_level": Setting(float),
+        "seconds": Setting(float, check=positive),
+        "snr_min": Setting(float),
+        "snr_max": Setting(float),
+        "voicebank_passes": Setting(int, minimum=1),
+        "vctk_passes": Setting(int, minimum=1),
+        "val_speakers": Setting(int, minimum=0),
+        "val_noise_share": Setting(float, minimum=0, maximum=1),
+        "pause_min": Setting(float, minimum=0),
+        "pause_max": Setting(float, minimum=0),
+        "crossfade": Setting(float, minimum=0),
+        "seed": Setting(int),
+    },
+    "pesq": {
+        "mse_weight": Setting(float, minimum=0),
+        "mse_scale": Setting(float, check=positive),  # divides the MSE term
+        "stoi_weight": Setting(float, minimum=0),
+        "stoi_scale": Setting(float, check=positive),
+        "init_from": Setting(str),
+        "batch_size": Setting(int, minimum=1),
+        "crop_seconds": Setting(float, check=positive),
+        "crop_step": Setting(float, check=positive),
+    },
+}
+
+
+def find_root() -> Path:
+    """The repository: the closest folder above this file that holds config.toml."""
+    for folder in Path(__file__).resolve().parents:
+        if (folder / "config.toml").is_file():
+            return folder
+    raise FileNotFoundError(f"no config.toml in any folder above {Path(__file__).resolve()}")
+
+
+ROOT = find_root()
+GLOBAL_CONFIG = ROOT / "config.toml"
 LOCAL_CONFIG = ROOT / "config.local.toml"
 MODEL_SECTIONS = ("stft", "model", "tcn", "snn")  # what a checkpoint stores: needed to rebuild the model
 
 
-def merge(base, overrides):
+def merge(base: dict[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
+    """Overrides `base` with `overrides` in place, section by section, and returns it."""
     for key, value in overrides.items():
         if isinstance(value, dict) and isinstance(base.get(key), dict):
             merge(base[key], value)
@@ -33,7 +244,35 @@ def merge(base, overrides):
     return base
 
 
-def parse_set(item):
+def _did_you_mean(name: str, known: Sequence[str], form: str = "{}") -> str:
+    close = difflib.get_close_matches(name, known, n=1)
+    return f"; did you mean {form.format(close[0])}?" if close else ""
+
+
+def check_layer(layer: Mapping[str, Any], source: str) -> list[str]:
+    """Problems in one layer (a file or --set item), each naming its source: unknown
+    sections and settings (with the closest real name), and values SETTINGS doesn't allow."""
+    paths = [f"{section}.{key}" for section, keys in SETTINGS.items() for key in keys]
+    problems = []
+    for section, keys in layer.items():
+        if section not in SETTINGS:
+            problems.append(f"unknown section [{section}] (from {source})"
+                            + _did_you_mean(section, list(SETTINGS), "[{}]"))
+        elif not isinstance(keys, dict):
+            problems.append(f"{section} must be a [section] of settings, not a single value (from {source})")
+        else:
+            for key, value in keys.items():
+                path = f"{section}.{key}"
+                if key not in SETTINGS[section]:
+                    problems.append(f"unknown setting {path} (from {source})" + _did_you_mean(path, paths))
+                elif isinstance(value, dict):
+                    problems.append(f"{path} is a single setting, not a [section] (from {source})")
+                elif problem := check_value(path, value, SETTINGS[section][key]):
+                    problems.append(f"{problem} (from {source})")
+    return problems
+
+
+def parse_set(item: str) -> dict[str, dict[str, Any]]:
     """'train.epochs=5' -> {'train': {'epochs': 5}}. Values are read as TOML
     (numbers, true/false, lists), anything else as a plain string."""
     key, _, value = item.partition("=")
@@ -47,21 +286,25 @@ def parse_set(item):
     return {section: {name: value}}
 
 
-CONFIG_FILE_MARK = "@"  # how --config files are told apart from --set items in the same list
+# --set, --config and --unchecked-settings all go into one list (args.set), which keeps their order
+# load_config(args.set) uses these marks to tell them apart:
+CONFIG_FILE_MARK = "@"
+UNCHECKED = "--unchecked-settings"
 
 
-def read_toml(path: Path) -> dict[str, object]:
+def read_toml(path: Path) -> dict[str, Any]:
     with open(path, "rb") as f:
         return tomllib.load(f)
 
 
-def load_config(overrides: Sequence[str] = ()) -> dict[str, object]:
-    """The settings: config.toml, config.local.toml, then `overrides` in order:
-    --set items ("section.key=value") and --config files ("@" + path)."""
-    cfg = read_toml(ROOT / "config.toml")
+def read_layers(overrides: Sequence[str]) -> list[tuple[dict[str, Any], str]]:
+    """Every layer of settings, in the order they apply, each with where it came from."""
+    layers = [(read_toml(GLOBAL_CONFIG), GLOBAL_CONFIG.name)]
     if LOCAL_CONFIG.exists():
-        merge(cfg, read_toml(LOCAL_CONFIG))
+        layers.append((read_toml(LOCAL_CONFIG), LOCAL_CONFIG.name))
     for item in overrides:
+        if item == UNCHECKED:
+            continue
         if item.startswith(CONFIG_FILE_MARK):
             file = item[len(CONFIG_FILE_MARK):].strip()
             if not file:
@@ -69,29 +312,48 @@ def load_config(overrides: Sequence[str] = ()) -> dict[str, object]:
             path = resolve_path(file)
             if not path.is_file():
                 raise SystemExit(f"--config: no such file {path}")
-            merge(cfg, read_toml(path))
+            layers.append((read_toml(path), f"--config {file}"))
         else:
-            merge(cfg, parse_set(item))
+            layers.append((parse_set(item), f"--set {item}"))
+    return layers
+
+
+def load_config(overrides: Sequence[str] = ()) -> dict[str, Any]:
+    """Merged settings of every layer (see the module docstring). Stops with SystemExit
+    listing every problem, or only prints them as warnings if UNCHECKED is in `overrides`."""
+    layers = read_layers(overrides)
+    problems = [problem for layer, source in layers for problem in check_layer(layer, source)]
+    if problems and UNCHECKED not in overrides:
+        raise SystemExit("Problems with the settings:\n  " + "\n  ".join(problems)
+                         + f"\n(to try settings that aren't in SETTINGS yet, run with {UNCHECKED})")
+    if problems:
+        print("Warning, these settings would stop a checked run:\n  " + "\n  ".join(problems), file=sys.stderr)
+    cfg: dict[str, Any] = {}
+    for layer, _ in layers:
+        merge(cfg, layer)
     return cfg
 
 
-def add_config_args(ap):
+def add_config_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--set", action="append", default=[], metavar="SECTION.KEY=VALUE",
                     help="Override a setting for this run, e.g. --set train.epochs=5 (repeatable).")
     ap.add_argument("--config", action="append", dest="set", metavar="FILE",
                     type=lambda path: CONFIG_FILE_MARK + path,
                     help="Read settings from a TOML file, e.g. experiments/snn-1x256.toml or a run's "
                          "config.toml (repeatable; applied in order with --set).")
+    ap.add_argument(UNCHECKED, action="append_const", dest="set", const=UNCHECKED,
+                    help="Print problems with the settings as warnings instead of stopping, for this run "
+                         "only: to try a setting before adding it to SETTINGS and config.toml.")
 
 
 # Machine-specific settings (paths, GPU), saved only as comments in a run's config.toml.
-MACHINE_SETTINGS = {
+MACHINE_SETTINGS: dict[str, tuple[str, ...]] = {
     "data": ("voicebank_dir", "train_dir", "val_dir", "test_dir", "audio_cache",
              "device", "audio_device", "vram_fraction"),
     "mix": ("vctk_dir", "demand_dir", "voicebank_logs"),
 }
 # Also saved only as comments, so loading a run's settings can't overwrite that run.
-OUTPUT_SETTINGS = {"train": ("output_dir",), "filterbank": ("output_dir",)}
+OUTPUT_SETTINGS: dict[str, tuple[str, ...]] = {"train": ("output_dir",), "filterbank": ("output_dir",)}
 
 
 def toml_value(value: object) -> str:
@@ -106,7 +368,7 @@ def toml_value(value: object) -> str:
     raise TypeError(f"can't write {value!r} ({type(value).__name__}) as a TOML value")
 
 
-def save_run_config(cfg: dict[str, object], path: Path) -> None:
+def save_run_config(cfg: Mapping[str, Any], path: Path) -> None:
     """Writes the settings of a run to `path` as TOML that --config can load:
     every section and key, except the machine and output settings above,
     which are listed as comments instead."""
@@ -151,33 +413,35 @@ def command_line() -> str:
     return shlex.join([Path(sys.executable).name, *sys.argv])
 
 
-def print_config(cfg, sections):
+def print_config(cfg: Mapping[str, Any], sections: Sequence[str]) -> None:
     for section in sections:
         print(f"  [{section}] " + json.dumps(cfg[section])[1:-1])
 
 
-def resolve_path(path):
+def resolve_path(path: str | Path) -> Path:
     path = Path(path)
     return path if path.is_absolute() else ROOT / path
 
 
 class _Tee:
-    def __init__(self, stream, file):
+    """Writes to a stream (stdout, stderr) and a log file at once."""
+
+    def __init__(self, stream: TextIO, file: TextIO) -> None:
         self.stream, self.file = stream, file
 
-    def write(self, text):
+    def write(self, text: str) -> None:
         self.stream.write(text)
         self.file.write(text)
 
-    def flush(self):
+    def flush(self) -> None:
         self.stream.flush()
         self.file.flush()
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self.stream, name)
 
 
-def log_output(path, init_from=""):
+def log_output(path: str | Path, init_from: str = "") -> None:
     """Copy everything printed from here on (stdout and stderr) to path,
     replacing an older log there, like model.pt is replaced. The log starts
     with the command the run was started with. A run that
@@ -203,7 +467,7 @@ def log_output(path, init_from=""):
         print(f"Couldn't add the log of {init_from}'s run ({problem}); this log starts here")
 
 
-def get_device(cfg, key="device"):
+def get_device(cfg: Mapping[str, Any], key: str = "device") -> torch.device:
     """The torch device data.<key> names. A GPU is capped at data.vram_fraction
     of its memory, so going over it is an out-of-memory error instead of the
     driver moving memory out to RAM, which stalls the GPU and the desktop.
@@ -221,5 +485,5 @@ def get_device(cfg, key="device"):
     return device
 
 
-def describe_device(device):
+def describe_device(device: torch.device) -> str:
     return f"{device}" + (f" ({torch.cuda.get_device_name(device)})" if device.type == "cuda" else "")

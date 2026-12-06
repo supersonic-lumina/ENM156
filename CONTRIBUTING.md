@@ -36,7 +36,7 @@ Which parts of workflow do what:
 * **Branch name** determines the type of work (feat, fix, chore, etc.). [Read more](#branch-format)
 * **Issue** describes what needs to be done and potential proposals for doing that
 * **Commit messages** describe individual changes made in that commit, freeform
-* **PR title** follows [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) because it becomes the final commit on main through [squash merging](#pull-requests)
+* **PR title** follows [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) because it becomes the final commit on main through [squash merging](#commits)
 
 ## Branches
 
@@ -75,7 +75,7 @@ feat/45-membrane-potential-visualization
 
 ## Commits
 
-We use squash-merge so the **PR title** becomes the final commit message on `main`, make it follow [Conventional Commits](https://www.conventionalcommits.org/). Individual commits inside your branch can be messier, but keep them meaningful and to the point.
+Each PR is squash-merged into one commit on `main`. Its title is the **PR title** plus the PR number, which is why PR titles follow [Conventional Commits](https://www.conventionalcommits.org/). Its body lists the messages of the commits in your branch. Those can be freeform, but keep them meaningful and to the point.
 
 ## Pull requests
 
@@ -128,6 +128,7 @@ General conventions:
 - **Mutability:** Avoid mutable state when possible. Always prefer immutable data structures.
 - **Imports:** Avoid wildcard imports when practical.
 - **Configuration:** Keep your local configuration outside of the source code. If you add a local config, make sure its gitignored
+- **New settings:** Add a new setting in two places: in `config.toml`, with its default and a comment saying what it does, and in `SETTINGS` in `denoiser/config.py`, with the values it may have (type, and choices or limits where they apply). `tests/test_config.py` fails if the two disagree.
 
 ## Testing
 

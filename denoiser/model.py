@@ -2,34 +2,30 @@
 remember the settings they were trained with."""
 import copy
 import math
+import sys
+from typing import Any
+import os
+import shutil
+from pathlib import Path
 
 import torch
 
-from .config import MODEL_SECTIONS, merge, resolve_path
+from .config import MODEL_SECTIONS, SETTINGS, UNCHECKED, check_value, merge, resolve_path
 from .nets import MLP, TCN
 from .filterbank import describe_filterbank
 from .snn.nets import LIFNet
 from .pipeline import check_stft, filterbank, hop, io_sizes, is_complex, n_freq, out_activation
-
-MODEL_TYPES = ("mlp", "tcn", "snn")
-
-
-def model_type(cfg):
-    kind = cfg["model"]["type"]
-    if kind not in MODEL_TYPES:
-        raise SystemExit(f"model.type must be one of {MODEL_TYPES}, got {kind!r}")
-    return kind
 
 
 def make_model(cfg):
     check_stft(cfg)
     n_in, n_out = io_sizes(cfg)
     act = out_activation(cfg)
-    if model_type(cfg) == "tcn":
+    if cfg["model"]["type"] == "tcn":
         tcn = cfg["tcn"]
         model = TCN(n_in, n_out, tcn["channels"], tcn["kernel"], tuple(tcn["dilations"]), act)
         last = model.out
-    elif model_type(cfg) == "snn":
+    elif cfg["model"]["type"] == "snn":
         snn = cfg["snn"]
         model = LIFNet(n_in, n_out, tuple(snn["hidden"]), snn["recurrent"], snn["decay"], snn["readout_decay"],
                        snn["learn_decay"], snn["threshold"], snn["surrogate_slope"], snn["steps_per_frame"], act,
@@ -50,14 +46,14 @@ def make_model(cfg):
 
 def describe_net(cfg):
     n_in, n_out = io_sizes(cfg)
-    if model_type(cfg) == "tcn":
+    if cfg["model"]["type"] == "tcn":
         tcn = cfg["tcn"]
         history = (tcn["kernel"] - 1) * sum(tcn["dilations"])
         ms = history * hop(cfg) / cfg["data"]["sample_rate"] * 1000
         return (f"tcn {n_in} -> {tcn['channels']} channels x {len(tcn['dilations'])} blocks "
                 f"(dilations {tcn['dilations']}) -> {n_out}, sees {history + 1} frames "
                 f"({ms:.0f} ms of history)")
-    if model_type(cfg) == "snn":
+    if cfg["model"]["type"] == "snn":
         snn = cfg["snn"]
         return (f"snn {n_in} -> {' -> '.join(map(str, snn['hidden']))} {'spiking' if snn['spiking'] else 'smooth (not spiking)'} neurons"
                 f"{' (recurrent)' if snn['recurrent'] else ''}{', skip connections' if snn['skip'] else ''}"
@@ -81,9 +77,17 @@ def describe_model(cfg):
             f"({stft['n_fft'] / sr * 1000:.0f} ms), hop {stft['hop']}{long}")
 
 
-def save_checkpoint(model, cfg, path):
+def save_checkpoint(model, cfg, path, **info):
+    """Writes the model and the settings needed to rebuild it, plus `info`
+    (e.g. epoch=, val_PESQ=) to say which model it is. The file is written
+    under a temporary name and then renamed, so an interrupted save never
+    leaves a half-written checkpoint, and a file linked to this path (see
+    CheckpointSaver.finish) is replaced, not changed."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
     torch.save({"config": {s: cfg[s] for s in MODEL_SECTIONS},
-                "state_dict": model.state_dict()}, path)
+                "state_dict": model.state_dict(), "info": info}, tmp)
+    os.replace(tmp, path)
 
 
 class CheckpointSaver:
@@ -91,36 +95,74 @@ class CheckpointSaver:
     besides the final model.pt. train.save_checkpoints picks which:
       0 = none, 1 = every epoch (epoch_NNN.pt), 2 = the best so far (best.pt),
       3 = the 3 best (best_epoch_NNN.pt; the worst of them is deleted)
-    `higher_is_better` says which way the validation score goes."""
+    `higher_is_better` says which way the validation score `metric` goes. A
+    score that isn't a number (nan, inf: a run that broke down) is never the
+    best. Each file records its epoch and score (checkpoint["info"])."""
 
     MODES = (0, 1, 2, 3)
+    PATTERNS = {1: "epoch_*.pt", 2: "best.pt", 3: "best_epoch_*.pt"}
 
-    def __init__(self, mode, out_dir, higher_is_better, keep=3):
+    def __init__(self, mode, out_dir, higher_is_better, metric="val", keep=3):
         if mode not in self.MODES:
             raise SystemExit(f"train.save_checkpoints must be one of {self.MODES}, got {mode!r}")
-        self.mode, self.out_dir, self.keep = mode, out_dir, keep
+        self.mode, self.out_dir, self.keep, self.metric = mode, Path(out_dir), keep, metric
         self.sign = 1 if higher_is_better else -1
-        self.best = []  # (score, path) of the checkpoints kept, best first
+        self.best = []  # (score, epoch, path) of the checkpoints kept, best first
+        self.last = None  # (epoch, path) of the file holding the latest epoch's model, if saved
+        old = sorted(self.out_dir.glob(self.PATTERNS[mode])) if mode else []
+        if old:
+            print(f"Note: {self.out_dir} already has {', '.join(p.name for p in old)} from an earlier run; "
+                  f"files this run doesn't overwrite are left as they are")
+
+    def better(self, score, than):
+        """Whether `score` is better than `than` (None: nothing yet)."""
+        if not math.isfinite(score):
+            return False
+        return than is None or not math.isfinite(than) or self.sign * score > self.sign * than
 
     def epoch_done(self, model, cfg, epoch, score):
+        self.last = None
         if self.mode == 1:
-            self._save(model, cfg, self.out_dir / f"epoch_{epoch:03d}.pt")
+            self._save(model, cfg, self.out_dir / f"epoch_{epoch:03d}.pt", epoch, score)
         elif self.mode == 2:
-            if not self.best or self.sign * score > self.sign * self.best[0][0]:
-                self.best = [(score, self.out_dir / "best.pt")]
-                self._save(model, cfg, self.best[0][1])
+            if self.better(score, self.best[0][0] if self.best else None):
+                self.best = [(score, epoch, self.out_dir / "best.pt")]
+                self._save(model, cfg, self.best[0][2], epoch, score)
         elif self.mode == 3:
-            if len(self.best) < self.keep or self.sign * score > self.sign * self.best[-1][0]:
+            if self.better(score, None if len(self.best) < self.keep else self.best[-1][0]):
                 path = self.out_dir / f"best_epoch_{epoch:03d}.pt"
-                self._save(model, cfg, path)
-                self.best.append((score, path))
+                self._save(model, cfg, path, epoch, score)
+                self.best.append((score, epoch, path))
                 self.best.sort(key=lambda b: -self.sign * b[0])
-                for _, old in self.best[self.keep:]:
+                for _, _, old in self.best[self.keep:]:
                     old.unlink(missing_ok=True)
                 del self.best[self.keep:]
 
-    def _save(self, model, cfg, path):
-        save_checkpoint(model, cfg, path)
+    def finish(self, model, cfg, path, epoch, score):
+        """Writes the final model to `path`. If the last epoch's model is
+        already in a checkpoint (it was the best, or every epoch is kept),
+        `path` becomes a second name of that file (a hard link, or a copy
+        where the file system has none) instead of a second copy of it."""
+        path = Path(path)
+        if self.last is not None and self.last[0] == epoch and self.last[1].exists():
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.unlink(missing_ok=True)
+            try:
+                os.link(self.last[1], tmp)
+            except OSError:
+                shutil.copyfile(self.last[1], tmp)
+            os.replace(tmp, path)
+            print(f"Saved model to {path} (the same file as {self.last[1].name}: the last epoch was kept)")
+        else:
+            save_checkpoint(model, cfg, path, epoch=epoch, **{self.metric: score})
+            print(f"Saved model to {path}")
+        if self.mode in (2, 3) and self.best:
+            print("  best: " + ", ".join(f"{p.name} = epoch {e} ({self.metric} {s:.4f})"
+                                        for s, e, p in self.best))
+
+    def _save(self, model, cfg, path, epoch, score):
+        save_checkpoint(model, cfg, path, epoch=epoch, **{self.metric: score})
+        self.last = (epoch, path)
         print(f"  saved {path.name}")
 
 
@@ -131,11 +173,7 @@ class LrSchedule:
       "wsd":  warmup-stable-decay, lr until the last decay_share of the steps,
               then a cosine down to lr_end at the last step"""
 
-    KINDS = ("step", "wsd")
-
     def __init__(self, tr, steps_per_epoch):
-        if tr["lr_schedule"] not in self.KINDS:
-            raise SystemExit(f"train.lr_schedule must be one of {self.KINDS}, got {tr['lr_schedule']!r}")
         self.tr, self.steps_per_epoch = tr, steps_per_epoch
         self.total = tr["epochs"] * steps_per_epoch
         self.decay_start = self.total - round(self.total * tr["decay_share"])
@@ -160,9 +198,12 @@ class LrSchedule:
         return lr
 
 
-def load_checkpoint(path, cfg, device):
+def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
+                    checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
     """Rebuilds the model from a checkpoint. Its stored settings replace the
-    stft/model settings of cfg; returns (model, cfg used)."""
+    stft/model settings of cfg; returns (model, cfg used). Stops if a stored
+    setting has a value SETTINGS doesn't allow; with checked=False
+    (--unchecked-settings) it only warns."""
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     cfg = copy.deepcopy(cfg)
     if "state_dict" in checkpoint:
@@ -172,6 +213,16 @@ def load_checkpoint(path, cfg, device):
         stored["model"].setdefault("mag_input", False)
         stored["model"].setdefault("mask_bound", 0)
         stored["model"].setdefault("filterbank", "")  # saved before it could replace the STFT
+        # these settings skip load_config, so they're checked here; settings that no longer exist are left alone
+        problems = [problem for section, keys in stored.items() for key, value in keys.items()
+                    if key in SETTINGS.get(section, {})
+                    if (problem := check_value(f"{section}.{key}", value, SETTINGS[section][key]))]
+        if problems and checked:
+            raise SystemExit(f"{path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(problems)
+                             + f"\n(to load it anyway, run with {UNCHECKED})")
+        if problems:
+            print(f"Warning, {path} holds settings SETTINGS doesn't allow:\n  " + "\n  ".join(problems),
+                  file=sys.stderr)
         merge(cfg, stored)
         state = checkpoint["state_dict"]
     else:
@@ -181,14 +232,16 @@ def load_checkpoint(path, cfg, device):
     return model.to(device), cfg
 
 
-def initial_model(cfg, device, path):
+def initial_model(cfg: dict[str, Any], device: torch.device, path: str,
+                  checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
     """The model a training run starts from: a fresh one if path is "", else
     that checkpoint, whose stft/model settings then replace cfg's (the
-    features have to match the ones it was trained on). Returns (model, cfg)."""
+    features have to match the ones it was trained on). Returns (model, cfg).
+    `checked` as in load_checkpoint."""
     if not path:
         return make_model(cfg).to(device), cfg
     print(f"Starting from {path} (its stft/model settings replace the configured ones)")
-    return load_checkpoint(resolve_path(path), cfg, device)
+    return load_checkpoint(resolve_path(path), cfg, device, checked)
 
 
 def legacy_settings(state, cfg):

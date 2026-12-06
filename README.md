@@ -17,6 +17,7 @@ explained in [docs/snn.md](docs/snn.md).
   - [Training](#training)
   - [Settings files](#settings-files)
   - [Evaluation](#evaluation)
+  - [Plotting](#plotting)
   - [Making training data](#making-training-data)
   - [Tests](#tests)
 - [Checkpoints and data](#checkpoints-and-data)
@@ -63,11 +64,17 @@ All commands are run from the repository root. `.venv/bin/python` is the Python 
 
 ### Training
 
+> **`train.py` is deprecated** and will be removed. `train_pesq.py` trains the same models on
+> pieces of `pesq.crop_seconds` of audio (shorter clips are left out) instead of frame crops;
+> for `train.py`'s MSE-only training use
+> `--set pesq.pesq_weight=0 --set pesq.stoi_weight=0`, and continue from a checkpoint with
+> `--set pesq.init_from=runs/<run>/model.pt` instead of `train.init_from`.
+
 ```bash
-.venv/bin/python train.py                                   # settings from config.toml
-.venv/bin/python train.py --set stft.long_factor=0 --set train.output_dir=runs/short_only
-.venv/bin/python train.py --set model.type=tcn --set model.output=mask --set train.crop_frames=200
-.venv/bin/python train_pesq.py --set train.output_dir=runs/pesq
+.venv/bin/python train_pesq.py                              # settings from config.toml
+.venv/bin/python train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0 --set train.output_dir=runs/mse   # MSE only, like train.py
+.venv/bin/python train_pesq.py --set stft.long_factor=0 --set train.output_dir=runs/short_only
+.venv/bin/python train_pesq.py --set model.type=tcn --set model.output=mask --set train.output_dir=runs/tcn
 .venv/bin/python train_pesq.py --set pesq.init_from=runs/default/model.pt --set train.lr=1e-4 --set train.output_dir=runs/default_pesq
 .venv/bin/python train_pesq.py --set model.type=snn --set pesq.init_from= --set train.output_dir=runs/snn   # spiking network
 .venv/bin/python train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0 --set train.output_dir=runs/mse   # MSE only
@@ -90,12 +97,43 @@ Every training run writes the settings it used to `config.toml` in its output fo
 folder are left out of it as comments, so someone else's file keeps your own paths.
 `experiments/` holds the settings of runs worth repeating.
 
+Every setting is checked before a run starts. A misspelled setting or a value it can't have
+stops the run with what's wrong, where it came from, and the closest real setting:
+
+```
+unknown setting train.epoch (from --set train.epoch=5); did you mean train.epochs?
+```
+
+To try a setting before adding it to `SETTINGS` and `config.toml`, run with `--unchecked-settings`:
+the problems are then only printed as warnings, for that run.
+
 ### Evaluation
 
 ```bash
 .venv/bin/python evaluate.py --model runs/default/model.pt  # PESQ, STOI, CSIG/CBAK/COVL, SSNR on test clips
 .venv/bin/python compare_oracles.py --filterbank runs/filterbank/filterbank.pt
 ```
+
+### Plotting
+
+Training progress can be visualized and compared across multiple runs using the plotting script.
+It reads the training logs from each run directory and plots the training metrics.
+
+You can specify individual run directories:
+
+```bash
+.venv/bin/python plot_runs.py runs/default/model1 runs/default/model2
+```
+
+Alternatively, you can specify parent directories to include all runs within them:
+
+```bash
+.venv/bin/python plot_runs.py runs/default runs/experimental
+```
+
+To save the plot as an image, use the --out option.
+
+The currently supported logs as of now are train.py and train_pesq.py.
 
 ### Making training data
 
@@ -121,7 +159,9 @@ Or one at a time:
 .venv/bin/python tests/test_snn_neurons.py    # spiking neurons on hand-made inputs
 .venv/bin/python tests/test_snn_stream.py     # spiking network: live == offline == frame by frame
 .venv/bin/python tests/test_snn_stats.py      # operation counts against counts by hand
-.venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml
+.venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
+.venv/bin/python tests/test_metrics.py        # PESQ / STOI and the PESQ loss on made-up speech
+.venv/bin/python tests/test_scripts.py        # every script end to end on a tiny fake dataset (~1 min)
 ```
 
 ## Checkpoints and data
@@ -148,7 +188,7 @@ types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
 | `requirements.txt` | Python dependencies |
 | `docs/` | other documentation |
 | `experiments/` | settings files of runs worth repeating, for `--config` |
-| `denoiser/config.py` | settings loading: config.toml → config.local.toml → `--config` / `--set`; a run's config.toml |
+| `denoiser/config.py` | settings loading: config.toml → config.local.toml → `--config` / `--set`, each checked against `SETTINGS`; a run's config.toml |
 | `denoiser/data.py` | reading clips from the parquet files, training crops |
 | `denoiser/make_mixtures.py` | 8 s train/val mixtures from VoiceBank, VCTK and DEMAND |
 | `denoiser/features.py` | causal / centred STFT, long-window pooling, compression |
