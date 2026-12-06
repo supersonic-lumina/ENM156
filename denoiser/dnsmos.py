@@ -34,8 +34,8 @@ Scores = dict[str, float]
 
 
 def model_path(cfg: dict) -> str:
-    """data.dnsmos_model (or train.dnsmos_model, where a run's settings still have it)."""
-    return cfg["train"].get("dnsmos_model") or cfg["data"].get("dnsmos_model") or DEFAULT_MODEL
+    """Where the settings say the DNSMOS model is: data.dnsmos_model."""
+    return cfg["data"]["dnsmos_model"]
 
 
 class DNSMOS:
