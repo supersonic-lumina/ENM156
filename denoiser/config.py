@@ -100,6 +100,7 @@ def blank_or_count(value: int | str) -> str | None:
 MODEL_TYPES = ("mlp", "tcn", "snn")
 OUTPUTS = ("magnitude", "mask", "complex_mask")
 LR_SCHEDULES = ("step", "wsd")
+OPTIMIZERS = ("adam", "adamw")
 CHECKPOINT_MODES = (0, 1, 2, 3)
 
 # Every setting there is, by [section] and key, and the values it may hold.
@@ -155,6 +156,8 @@ SETTINGS: dict[str, dict[str, Setting]] = {
     "train": {
         "epochs": Setting(int, minimum=1),
         "lr": Setting(float, check=positive),
+        "optimizer": Setting(str, choices=OPTIMIZERS),
+        "weight_decay": Setting(float, minimum=0),
         "lr_schedule": Setting(str, choices=LR_SCHEDULES),
         "warmup_steps": Setting(int, minimum=0),
         "lr_step": Setting(int, minimum=0),

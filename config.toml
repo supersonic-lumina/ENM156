@@ -70,6 +70,11 @@ rate_weight = 0.0 # train_pesq.py: loss weight on the mean spikes per neuron per
 [train]
 epochs = 10
 lr = 1e-3
+optimizer = "adam" # "adam" or "adamw"; they differ only when weight_decay is above 0
+weight_decay = 0.0 # pulls the weight matrices toward 0 (not biases or per-neuron values such as the spiking
+                   # neurons' learned decays). "adam" adds it to the gradient like an L2 term in the loss, so
+                   # Adam's per-weight step sizes rescale it and weights with small gradients are barely
+                   # regularized; "adamw" shrinks every weight directly by lr * weight_decay per step
 lr_schedule = "wsd" # how the lr changes, set per batch: "step" (StepLR, below) or "wsd" (warmup-stable-decay:
                      # lr for most of the run, then a cosine down to lr_end; good for long runs, and a
                      # checkpoint from the stable part is a fine place to continue or branch from)
