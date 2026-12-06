@@ -208,6 +208,7 @@ SETTINGS: dict[str, dict[str, Setting]] = {
         "seed": Setting(int),
     },
     "pesq": {
+        "pesq_weight": Setting(float, minimum=0),
         "mse_weight": Setting(float, minimum=0),
         "mse_scale": Setting(float, check=positive),  # divides the MSE term
         "stoi_weight": Setting(float, minimum=0),
