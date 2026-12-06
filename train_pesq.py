@@ -21,7 +21,7 @@ from denoiser.config import (UNCHECKED, add_config_args, describe_device, get_de
                              log_output, print_config, resolve_path, save_run_config)
 from denoiser.data import (load_crops, load_pairs, random_crops, sample_ladder, split_files,
                            swap_in_clean)
-from denoiser.model import CheckpointSaver, LrSchedule, describe_model, initial_model
+from denoiser.model import CheckpointSaver, LrSchedule, describe_model, initial_model, make_optimizer
 from denoiser.features import analysis
 from denoiser.pesq_loss import make_pesq_loss
 from denoiser.pipeline import enhance, filterbank, loss_fn, run_model, save_samples, target_frames
@@ -124,7 +124,7 @@ def main():
     print(f"  train clips: {len(train)} of at least {cfg['pesq']['crop_seconds']} s "
           f"({hours:.1f} h of audio)   val clips: {len(val)}")
 
-    opt = torch.optim.Adam(model.parameters(), lr=tr["lr"])
+    opt = make_optimizer(model, tr)
     criterion = CombinedLoss(cfg, device, sr)
     step = round(cfg["pesq"]["crop_step"] * sr)
     saver = CheckpointSaver(tr["save_checkpoints"], out_dir, higher_is_better=True, metric="val_PESQ")

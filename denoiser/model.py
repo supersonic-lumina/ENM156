@@ -166,6 +166,19 @@ class CheckpointSaver:
         print(f"  saved {path.name}")
 
 
+def make_optimizer(model: torch.nn.Module, train: dict[str, Any]) -> torch.optim.Optimizer:
+    """The optimizer of the [train] settings: train.optimizer ("adam" or "adamw") at train.lr.
+    train.weight_decay applies to the weight matrices only (parameters with two or more
+    dimensions). Biases and per-neuron values, such as the spiking neurons' learned decays, are
+    left alone: decaying those would push every neuron toward forgetting."""
+    matrices = [p for p in model.parameters() if p.dim() >= 2]
+    others = [p for p in model.parameters() if p.dim() < 2]
+    groups = [{"params": matrices, "weight_decay": train["weight_decay"]},
+              {"params": others, "weight_decay": 0.0}]
+    optimizers = {"adam": torch.optim.Adam, "adamw": torch.optim.AdamW}
+    return optimizers[train["optimizer"]](groups, lr=train["lr"])
+
+
 class LrSchedule:
     """The lr of each training step (batch), from the [train] settings:
     first warmup_steps rising linearly to lr, then
