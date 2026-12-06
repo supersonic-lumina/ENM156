@@ -1,12 +1,12 @@
-# Shared default settings, with what each one does. Which values each setting may
-# have (type, choices, limits) is in SETTINGS in denoiser/config.py: every run checks
-# this file, config.local.toml, --config and --set against it, and stops on an unknown
-# setting or a value it doesn't allow. A new setting goes in both places.
-# Don't put personal settings here: anything that depends on your machine (dataset path,
-# device, sizes that must fit your VRAM) goes in config.local.toml, which overrides these
-# keys and is git-ignored. A single run can override either with --set, e.g.
-#   .venv/bin/python train.py --set train.epochs=5 --set stft.causal=false
-# Relative paths, in any settings file, are relative to the repository root.
+# Shared default settings, with what each one does.
+# `SETTINGS` in `denoiser/config.py` lists every setting and the values it may have.
+# A run stops on anything not listed there, so a new setting goes in both files.
+# Anything that depends on your machine (dataset path, device, sizes that must fit your
+# VRAM) goes in `config.local.toml`, which overrides this file and is git-ignored.
+# A single run can override both with `--config FILE` and `--set`, applied in the order
+# given (see "Settings files" in `README.md`), e.g.
+#   .venv/bin/python train_pesq.py --set train.epochs=5 --set stft.causal=false
+# Relative paths in any setting start at the repository root.
 
 [data]
 voicebank_dir = "data/VoiceBank-DEMAND-16k/data" # the VoiceBank-DEMAND parquets, used for every split

@@ -64,11 +64,17 @@ All commands are run from the repository root. `.venv/bin/python` is the Python 
 
 ### Training
 
+> **`train.py` is deprecated** and will be removed. `train_pesq.py` trains the same models on
+> pieces of `pesq.crop_seconds` of audio (shorter clips are left out) instead of frame crops;
+> for `train.py`'s MSE-only training use
+> `--set pesq.pesq_weight=0 --set pesq.stoi_weight=0`, and continue from a checkpoint with
+> `--set pesq.init_from=runs/<run>/model.pt` instead of `train.init_from`.
+
 ```bash
-.venv/bin/python train.py                                   # settings from config.toml
-.venv/bin/python train.py --set stft.long_factor=0 --set train.output_dir=runs/short_only
-.venv/bin/python train.py --set model.type=tcn --set model.output=mask --set train.crop_frames=200
-.venv/bin/python train_pesq.py --set train.output_dir=runs/pesq
+.venv/bin/python train_pesq.py                              # settings from config.toml
+.venv/bin/python train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0 --set train.output_dir=runs/mse   # MSE only, like train.py
+.venv/bin/python train_pesq.py --set stft.long_factor=0 --set train.output_dir=runs/short_only
+.venv/bin/python train_pesq.py --set model.type=tcn --set model.output=mask --set train.output_dir=runs/tcn
 .venv/bin/python train_pesq.py --set pesq.init_from=runs/default/model.pt --set train.lr=1e-4 --set train.output_dir=runs/default_pesq
 .venv/bin/python train_pesq.py --set model.type=snn --set pesq.init_from= --set train.output_dir=runs/snn   # spiking network
 .venv/bin/python train_filterbank.py                        # learned encoder/decoder (step 1)
