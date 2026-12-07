@@ -32,11 +32,6 @@ from evaluate import score_pair
 SEGMENT = 512  # samples per frame for the speech / pause split
 
 
-def si_sdr(est, ref):
-    ref_part = (est * ref).sum() / ref.pow(2).sum().clamp(min=1e-8) * ref
-    return snr(est, ref_part)
-
-
 def speech_samples(clean):
     """True for the samples of speech frames (clean energy within 30 dB of the loudest frame)."""
     n = len(clean) // SEGMENT * SEGMENT
@@ -73,7 +68,7 @@ def main():
 
     print(f"Ideal masks on {args.num_clips} test clips (ratio = |S| / (|S| + |N|), "
           f"clip = min(|S| / |X|, 1))")
-    rows = {name: {"snr": [], "si_sdr": [], "pesq": [], "stoi": [], "estoi": []} for name in methods}
+    rows = {name: {"snr": [], "pesq": [], "stoi": [], "estoi": []} for name in methods}
     energy = {name: np.zeros(4) for name in methods}  # noise pause, error pause, noise speech, error speech
     with torch.no_grad():
         for noisy, clean in load_pairs(split_files(cfg, "test"), args.num_clips, sr):
@@ -85,7 +80,6 @@ def main():
                 error = (est - clean).pow(2)
                 r = rows[name]
                 r["snr"].append(snr(est, clean).item())
-                r["si_sdr"].append(si_sdr(est, clean).item())
                 for metric, value in score_pair(clean.numpy(), est.numpy(), sr).items():
                     r.setdefault(metric, []).append(value)
                 energy[name] += [noise[~speech].sum().item(), error[~speech].sum().item(),
@@ -98,7 +92,7 @@ def main():
         e = energy[name]
         pause, speech = (10 * np.log10(e[0] / max(e[1], 1e-12)),
                          10 * np.log10(e[2] / max(e[3], 1e-12)))
-        print(f"{name:42s}{np.mean(r['snr']):7.2f}{np.mean(r['si_sdr']):8.2f}{pause:7.1f}"
+        print(f"{name:42s}{np.mean(r['snr']):7.2f}{np.nanmean(r['si_sdr']):8.2f}{pause:7.1f}"
               f"{speech:8.1f}{np.nanmean(r['pesq']):7.3f}{np.mean(r['stoi']):7.3f}"
               f"{np.mean(r['estoi']):7.3f}{np.nanmean(r['csig']):7.3f}"
               f"{np.nanmean(r['cbak']):7.3f}{np.nanmean(r['covl']):7.3f}"
