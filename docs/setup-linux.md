@@ -75,21 +75,37 @@ git config --global user.email "you@example.com"
  
 ## 3. Create the environment and install dependencies
  
-From the repository folder:
+From the repository folder, create the environment:
  
 ```bash
 python3 -m venv .venv
+```
+ 
+You don't need to "activate" it: the commands in this project call `.venv/bin/python` directly.
+ 
+**GPU:** pip's default PyTorch build needs only a working NVIDIA driver, but it doesn't support
+older cards such as the GTX 10xx series: torch installs without errors and then can't use the
+GPU. In these cases, install torch before the dependencies:
+ 
+- Older NVIDIA GPU (GTX 10xx and earlier), the CUDA 12.6 build:
+  ```bash
+  .venv/bin/pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
+  ```
+- No GPU, the CPU build, which is much smaller:
+  ```bash
+  .venv/bin/pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+  ```
+ 
+Other builds, such as ROCm for AMD GPUs, are listed on
+[pytorch.org](https://pytorch.org/get-started/locally/).
+ 
+Then install the dependencies. pip keeps the torch you already installed:
+ 
+```bash
 .venv/bin/pip install -r requirements.txt
 ```
  
-This downloads several GB (PyTorch with CUDA support is large), so the first install takes a
-while. You don't need to "activate" the environment: the commands in this project call
-`.venv/bin/python` directly.
- 
-**GPU:** pip's default PyTorch build for Linux already includes CUDA support. You only need a
-working NVIDIA driver. If you need a specific CUDA version, install `torch` and `torchaudio`
-from [pytorch.org](https://pytorch.org/get-started/locally/) first, then run the `pip install`
-command above.
+With the default PyTorch build this downloads several GB, so the first install takes a while.
  
 ## 4. Get the dataset
  
@@ -126,14 +142,15 @@ for t in tests/test_*.py; do echo "== $t"; .venv/bin/python "$t" || break; done
  
 Each script exits with an error if its check fails, and the loop stops at the first failure.
  
-Check whether PyTorch sees your GPU (optional):
+Check that PyTorch can run on your GPU (optional):
  
 ```bash
-.venv/bin/python -c "import torch; print(torch.cuda.is_available())"
+.venv/bin/python -c "import torch; print(torch.ones(1, device='cuda') + 1)"
 ```
  
-`True` means training will use the GPU. `False` means it will fall back to the CPU, which works
-but is much slower.
+It should print `tensor([2.], device='cuda:0')`. If the check fails, see
+[Troubleshooting](#troubleshooting). Without a GPU, training runs on the CPU, which works but is
+much slower.
  
 ## Troubleshooting
  
@@ -142,7 +159,8 @@ but is much slower.
 | `pip` fails while building `pesq` | Install the build tools: `sudo apt install build-essential python3-dev` |
 | `SyntaxError` or `No module named tomllib` | Your Python is older than 3.11. See step 1. |
 | `OSError: sndfile library not found` | `sudo apt install libsndfile1` |
-| `torch.cuda.is_available()` prints `False` | Check the NVIDIA driver with `nvidia-smi`. On WSL, see the [Windows guide](setup-windows.md#5-gpu-support-optional). |
+| `Found no NVIDIA driver` or `No CUDA GPUs are available` | Check the NVIDIA driver with `nvidia-smi`. On WSL, see the [Windows guide](setup-windows.md#5-gpu-support-optional). |
+| `no kernel image is available for execution on the device` | The PyTorch build doesn't support your GPU. Run `.venv/bin/pip uninstall -y torch torchaudio`, then install the CUDA 12.6 build as in [step 3](#3-create-the-environment-and-install-dependencies). |
 | Out of memory while loading data or training | In `config.local.toml`, lower `train.max_train` or `train.batch_size`, or set `data.audio_device = "cpu"` |
 | `No train-*.parquet files in ...` | `data.voicebank_dir` points at the wrong folder. See steps 4 and 5. |
 | `Hash Sum mismatch` during `apt install` or `apt update` | The download is being corrupted on the way, which is common on WSL. Switch to HTTPS with the command below the table, then run `sudo apt clean`, `sudo apt update`, and install again. |
