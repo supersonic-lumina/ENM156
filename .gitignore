@@ -17,6 +17,7 @@ runs/
 output*/
 old_runs/
 *.pt
+!experiments/**/*.pt
 
 # Windows
 *:Zone.Identifier

@@ -7,6 +7,7 @@ script end to end on it with tiny settings, on the CPU:
     train_filterbank.py
   - evaluate.py on a model and on saved samples, make_samples.py, prune.py,
     compare_oracles.py
+  - train_gsu_dbnet.py: a small network, stopped and resumed, then tested again
 This only checks that the scripts run and write what they should, not that
 anything trains well. config.local.toml is still read, so every setting that
 matters here is set with --set.
@@ -198,6 +199,20 @@ def main() -> None:
         if (fb / "filterbank.pt").is_file():
             run("compare_oracles.py", [str(SRC / "compare_oracles.py"), *common, "--num-clips", "2",
                                        "--filterbank", str(fb / "filterbank.pt")], tmp)
+
+        # train_gsu_dbnet.py: one epoch, a second one after --resume, then --test-only
+        gsu = runs / "gsu"
+        small = [str(SRC / "train_gsu_dbnet.py"), *common, "--out", str(gsu), "--hidden", "8", "--batch", "2",
+                 "--crop", "0.5", "--max-train", "4", "--max-val", "2", "--test-every", "2"]
+        if run("train_gsu_dbnet.py", [*small, "--epochs", "1"], tmp):
+            check(all((gsu / name).is_file() for name in ("best.pt", "last.pt", "log.txt", "test.txt", "test.json")),
+                  "train_gsu_dbnet.py writes its checkpoints, log and test scores")
+            if run("train_gsu_dbnet.py --resume", [*small, "--epochs", "2", "--resume"], tmp):
+                epochs = [line.split()[1] for line in (gsu / "log.txt").read_text().splitlines()]
+                check(epochs == ["1", "2"], "--resume goes on with epoch 2 in the same log")
+            (gsu / "test.txt").unlink()
+            if run("train_gsu_dbnet.py --test-only", [*small, "--test-only"], tmp):
+                check((gsu / "test.txt").is_file(), "--test-only writes the test scores again")
 
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)

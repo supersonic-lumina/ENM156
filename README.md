@@ -17,6 +17,7 @@ explained in [docs/snn.md](docs/snn.md).
   - [Training](#training)
   - [Settings files](#settings-files)
   - [Evaluation](#evaluation)
+  - [Baselines](#baselines)
   - [Plotting](#plotting)
   - [Making training data](#making-training-data)
   - [Tests](#tests)
@@ -113,6 +114,33 @@ the problems are then only printed as warnings, for that run.
 .venv/bin/python src/compare_oracles.py --filterbank runs/filterbank/filterbank.pt
 ```
 
+### Baselines
+
+`src/baselines/` holds models from the literature, re-implemented to compare the denoiser against.
+So far that is GSU-DBNet, a spiking network with gated spiking units; what its paper leaves open,
+and what was assumed instead, is listed at the top of `src/baselines/gsu_dbnet.py`.
+
+```bash
+.venv/bin/python src/train_gsu_dbnet.py --out runs/gsu_dbnet               # the paper's recipe, then the test
+.venv/bin/python src/train_gsu_dbnet.py --out runs/gsu_dbnet --test-only   # test best.pt again
+```
+
+Our run of that recipe (best epoch 77 of 150, about 5 minutes per epoch on an RX 7900 XTX with
+`--compile`), on the 824 clips of the VoiceBank-DEMAND test set. The epoch was picked on the
+VCTK + DEMAND mixtures of `make_mixtures vctk_demand`, so the test set played no part in it:
+
+| | SI-SDR | PESQ | STOI | ESTOI | CSIG | CBAK | COVL | SSNR |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| noisy | 8.45 | 1.971 | 0.921 | 0.787 | 3.346 | 2.443 | 2.632 | 1.68 |
+| GSU-DBNet | 19.41 | 2.864 | 0.946 | 0.861 | 4.147 | 3.444 | 3.515 | 9.39 |
+
+The weights of that run are in `experiments/gsu_dbnet/best.pt`, with the scores above in `test.txt`.
+To score them again without training:
+
+```bash
+.venv/bin/python src/train_gsu_dbnet.py --out experiments/gsu_dbnet --test-only
+```
+
 ### Plotting
 
 Training progress can be visualized and compared across multiple runs using the plotting script.
@@ -161,6 +189,7 @@ Or one at a time:
 .venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
 .venv/bin/python tests/test_metrics.py        # PESQ / STOI and the PESQ loss on made-up speech
 .venv/bin/python tests/test_pesq_weight.py    # pesq.pesq_weight scales the PESQ term, 0 trains without it
+.venv/bin/python tests/test_gsu_dbnet.py      # the GSU-DBNet baseline: gradients, shapes, loss
 .venv/bin/python tests/test_scripts.py        # every script end to end on a tiny fake dataset (~1 min)
 ```
 
@@ -187,7 +216,7 @@ types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
 | `config.toml` | shared default settings, documented inline |
 | `requirements.txt` | Python dependencies |
 | `docs/` | other documentation |
-| `experiments/` | settings files of runs worth repeating, for `--config` |
+| `experiments/` | settings files of runs worth repeating, for `--config`; the trained GSU-DBNet baseline |
 | `src/` | the code: the scripts you run (`train_pesq.py`, `evaluate.py`, ...) and the `denoiser` package they share |
 | `src/denoiser/config.py` | settings loading: config.toml → config.local.toml → `--config` / `--set`, each checked against `SETTINGS`; a run's config.toml |
 | `src/denoiser/data.py` | reading clips from the parquet files, training crops |
@@ -202,6 +231,7 @@ types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
 | `src/denoiser/filterbank.py` | learned encoder/decoder that can replace the STFT (not used by the denoiser yet) |
 | `src/denoiser/stream.py` | live, chunk-by-chunk denoising |
 | `src/denoiser/pesq_loss.py` | differentiable PESQ loss for `train_pesq.py` |
+| `src/baselines/gsu_dbnet.py` | GSU-DBNet, a spiking baseline from the literature; `src/train_gsu_dbnet.py` trains and tests it |
 | `legacy/` | the original single-file experiments |
 
 ## Contributing
