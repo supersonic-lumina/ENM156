@@ -17,6 +17,7 @@ explained in [docs/snn.md](docs/snn.md).
   - [Training](#training)
   - [Settings files](#settings-files)
   - [Evaluation](#evaluation)
+  - [Listening to a model](#listening-to-a-model)
   - [Plotting](#plotting)
   - [Making training data](#making-training-data)
   - [Tests](#tests)
@@ -113,6 +114,27 @@ the problems are then only printed as warnings, for that run.
 .venv/bin/python src/compare_oracles.py --filterbank runs/filterbank/filterbank.pt
 ```
 
+### Listening to a model
+
+`live_demo.py` takes one checkpoint and denoises the microphone live, or a recording. The checkpoint
+holds the settings it was trained with, so there is nothing else to set:
+
+```bash
+.venv/bin/python src/live_demo.py runs/default/model.pt                    # microphone -> speakers (use headphones)
+.venv/bin/python src/live_demo.py runs/default/model.pt --input noisy.wav  # play the recording, then it denoised
+.venv/bin/python src/live_demo.py runs/default/model.pt --input noisy.wav --output denoised.wav
+```
+
+Live, Enter switches between the denoised and the unprocessed sound, and `q` + Enter stops. The sound
+is delayed by one frame (`stft.n_fft` samples, 32 ms with the defaults) plus the sound card's own delay.
+A recording runs through the same blocks as live sound, and the script prints how much of real time the
+model needs on your machine, so you can tell whether it would keep up live.
+
+The microphone and the speakers need the `sounddevice` package, which is not installed with
+`requirements.txt` (`.venv/bin/pip install sounddevice`; on Linux also `sudo apt install libportaudio2`).
+`--input` with `--output` works without it. A model trained with `stft.causal = false` or on a learned
+filterbank can't run live; it still denoises a recording.
+
 ### Plotting
 
 Training progress can be visualized and compared across multiple runs using the plotting script.
@@ -153,6 +175,7 @@ Or one at a time:
  
 ```bash
 .venv/bin/python tests/test_stream.py         # live output == offline output
+.venv/bin/python tests/test_live_demo.py      # live_demo.py on recordings and a made-up microphone, no sound card
 .venv/bin/python tests/test_crops.py          # training crops == whole clips
 .venv/bin/python tests/test_filterbank.py     # learned filterbank framing
 .venv/bin/python tests/test_snn_neurons.py    # spiking neurons on hand-made inputs
@@ -201,6 +224,7 @@ types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
 | `src/denoiser/model.py` | building the configured network, checkpoints |
 | `src/denoiser/filterbank.py` | learned encoder/decoder that can replace the STFT (not used by the denoiser yet) |
 | `src/denoiser/stream.py` | live, chunk-by-chunk denoising |
+| `src/live_demo.py` | listen to a checkpoint: microphone or a recording through `stream.py` |
 | `src/denoiser/pesq_loss.py` | differentiable PESQ loss for `train_pesq.py` |
 | `legacy/` | the original single-file experiments |
 
