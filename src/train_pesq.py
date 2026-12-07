@@ -153,26 +153,32 @@ def main():
     schedule, n_steps = LrSchedule(tr, len(batches)), 0
     for epoch in range(1, tr["epochs"] + 1):
         model.train()
-        total_loss, term_sums, skipped = 0.0, {}, 0
+        total_loss = torch.zeros((), dtype=torch.float64, device=device)
+        term_sums: dict[str, torch.Tensor] = {}
+        skipped = 0
         random.shuffle(train)
+        crops = random_crops(train[:size], crop, device) if len(batches) else None
         for i in batches:
-            noisy, clean = random_crops(train[i:i + size], crop, device)
+            noisy, clean = crops
             noisy = swap_in_clean(noisy, clean, tr["clean_share"])
             lr = schedule.set(opt, n_steps)  # skipped batches count too, so the run's length is fixed
             n_steps += 1
             opt.zero_grad()
             loss, terms = criterion(model, noisy, clean)
+            if i + size in batches:  # cut the next crops now, while the GPU still works on this batch
+                crops = random_crops(train[i + size:i + 2 * size], crop, device)
             if not torch.isfinite(loss):  # e.g. an all-silent output
                 skipped += 1
                 continue
             loss.backward()
             opt.step()
-            total_loss += loss.item()
+            # summed on the device: .item() here would wait for the GPU at every step
+            total_loss += loss.detach()
             for name, value in terms.items():
-                term_sums[name] = term_sums.get(name, 0.0) + value.item()
+                term_sums[name] = term_sums.get(name, 0.0) + value.detach().double()
         n_done = max(len(batches) - skipped, 1)
-        train_loss = total_loss / n_done
-        terms_text = "  ".join(f"{name}={value / n_done:.4f}" for name, value in term_sums.items())
+        train_loss = total_loss.item() / n_done
+        terms_text = "  ".join(f"{name}={value.item() / n_done:.4f}" for name, value in term_sums.items())
 
         model.eval()
         val_pesq = mean_mos(criterion.pesq, val, cfg, device, step, model)
