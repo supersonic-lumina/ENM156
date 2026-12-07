@@ -7,10 +7,19 @@ Checks live_demo.py without a sound card, on untrained models and random audio:
   - a model trained with stft.causal = false still denoises a recording, as a
     whole, and is refused live with the reason, before any sound card is opened
   - the live loop with a made-up microphone and speakers: the denoised blocks
-    are what the recording gives, the unprocessed sound is delayed alike, the
-    switch and the stop work
+    are what the recording gives, the unprocessed sound is delayed alike,
+    listening off plays silence, sending goes to the second output only while
+    it is on
+  - the keys: what each one switches, and what it says when it can't
+  - the virtual microphone with made-up PipeWire tools: the commands it runs,
+    the default microphone put back, a player that has gone; making it the
+    default is refused when the script would get its own sound back
   - a missing file, and a checkpoint whose weights don't fit its settings, are
     errors that say what is wrong
+  - the whole live mode with a made-up sound card and keyboard: the devices that
+    are opened, a key while it runs, sending to a second output, the summary
+  - a sound card that can't be opened, no microphone, and WSL: the messages say
+    what to do
   - without the sounddevice package the message says what to install
   - the timing tells a model that keeps up from one that doesn't
 
@@ -20,11 +29,19 @@ import builtins
 import contextlib
 import copy
 import io
+import json
+import os
+import struct
+import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+import threading
+import time
+import types
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import numpy as np
 import soundfile as sf
 import torch
 
@@ -34,6 +51,7 @@ from denoiser.config import load_config, merge  # noqa: E402
 from denoiser.model import make_model, save_checkpoint  # noqa: E402
 from denoiser.pipeline import enhance  # noqa: E402
 from denoiser.stream import StreamingDenoiser  # noqa: E402
+from denoiser.virtual_mic import VirtualMicrophone, feedback_through  # noqa: E402
 
 CPU = torch.device("cpu")
 SMALL = {
@@ -151,32 +169,314 @@ def check_recordings(tmp: Path, wav: torch.Tensor) -> None:
 def check_live_loop(wav: torch.Tensor) -> None:
     model, cfg = small_model("snn")
     hop, delay = cfg["stft"]["hop"], cfg["stft"]["n_fft"] - cfg["stft"]["hop"]
-    blocks = list(wav.split(hop))[:40]
-    switch = live_demo.Switch()
-    played: list[torch.Tensor] = []
-    microphone = iter(blocks)
-
-    def write(block: torch.Tensor) -> None:
-        played.append(block)
-        if len(played) == 20:
-            switch.handle("\n")  # the listener presses Enter after 20 blocks
-
-    with contextlib.redirect_stdout(io.StringIO()):
-        timing = live_demo.run_live(StreamingDenoiser(model, cfg, CPU), lambda: next(microphone), write, switch,
-                                    16000, max_blocks=len(blocks))
-    heard = torch.cat(played)
+    blocks = list(wav.split(hop))[:60]
     recording = torch.cat(blocks)
     expected, _ = live_demo.denoise_in_blocks(model, cfg, recording, CPU)
-    worst = (heard[delay:20 * hop] - expected[:20 * hop - delay]).abs().max().item()
-    check(timing is not None and timing.blocks == 40 and worst < 1e-4,
-          f"live: the denoised blocks are the recording's, {delay} samples later (largest difference {worst:.1e})")
-    check(torch.equal(heard[20 * hop:], recording[20 * hop - delay:40 * hop - delay]),
-          "after Enter the unprocessed sound is played, delayed by as much")
+    controls = live_demo.Controls(send=lambda on: None)
+    played: list[torch.Tensor] = []
+    sent: list[torch.Tensor] = []
+    microphone = iter(blocks)
 
-    switch = live_demo.Switch()
-    switch.handle("q\n")
-    stopped = live_demo.run_live(StreamingDenoiser(model, cfg, CPU), lambda: blocks[0], played.append, switch, 16000)
-    check(stopped is None and not switch.running, "q stops the loop")
+    def play(block: torch.Tensor) -> None:
+        played.append(block)
+        keys = {20: "d", 30: "m", 40: "l", 50: "m"}  # pressed after this many blocks
+        if len(played) in keys:
+            controls.handle(keys[len(played)])
+
+    timing = live_demo.run_live(StreamingDenoiser(model, cfg, CPU), lambda: next(microphone), play, controls,
+                                16000, sent.append, max_blocks=len(blocks), show=None)
+    heard = torch.cat(played)
+    worst = (heard[delay:20 * hop] - expected[:20 * hop - delay]).abs().max().item()
+    check(timing is not None and timing.blocks == 60 and worst < 1e-4,
+          f"live: the denoised blocks are the recording's, {delay} samples later (largest difference {worst:.1e})")
+    check(torch.equal(heard[20 * hop:40 * hop], recording[20 * hop - delay:40 * hop - delay]),
+          "d: the unprocessed sound is played, delayed by as much")
+    check(not heard[40 * hop:].any(), "l: with listening off the speakers get silence")
+    # a key pressed while block 30 is played already counts for sending that block
+    check(len(sent) == 20 and torch.equal(torch.cat(sent), recording[29 * hop - delay:49 * hop - delay]),
+          "m: the second output gets the sound only while sending is on, also while listening is off")
+
+    controls = live_demo.Controls()
+    controls.handle("q")
+    stopped = live_demo.run_live(StreamingDenoiser(model, cfg, CPU), lambda: blocks[0], played.append, controls,
+                                 16000, show=None)
+    check(stopped is None and not controls.running, "q stops the loop")
+
+
+def check_keys() -> None:
+    calls: list[tuple[str, bool]] = []
+    controls = live_demo.Controls(send=lambda on: calls.append(("send", on)),
+                                  make_default=lambda on: calls.append(("default", on)))
+    controls.handle("s")
+    check(not controls.default and "first" in controls.message and controls.message_until > 0 and not calls,
+          "s before m does nothing and says to switch the microphone on first")
+    for key in "ms":
+        controls.handle(key)
+    check(controls.sending and controls.default and calls == [("send", True), ("default", True)],
+          "m, then s: the microphone is made, then made the default")
+    controls.handle("m")
+    check(not controls.sending and not controls.default and calls[2:] == [("default", False), ("send", False)],
+          "m again: the default is put back before the microphone is removed")
+
+    failing = live_demo.Controls(send=lambda on: "no PipeWire here")
+    failing.handle("m")
+    check(not failing.sending and "no PipeWire here" in failing.message, "a switch that fails stays off and says why")
+    plain = live_demo.Controls()
+    plain.handle("m")
+    check(not plain.sending and "not available" in plain.message, "without a second output, m says it isn't available")
+    plain.handle("D\n")
+    check(not plain.denoise and "[d] denoise off" in plain.status() and "[l] listen ON" in plain.status()
+          and "[m] mic off" in plain.status(),
+          "a key works as a capital and with Enter, and the status row shows what is on, in whole words")
+    check(len(plain.status()) < 80 and live_demo.fit("x" * 100, 80) == "x" * 78 + "…"
+          and live_demo.fit("short", 80) == "short",
+          "the status fits one row of 80 columns, and a longer line is cut to one row")
+
+
+class FakeProcess:
+    """A child process that records what is written to it."""
+
+    def __init__(self, command: list[str]) -> None:
+        self.command, self.stdin, self.ended = command, self, False
+        self.written = b""
+        self.broken = False
+
+    def write(self, data: bytes) -> None:
+        if self.broken:
+            raise BrokenPipeError
+        self.written += data
+
+    def close(self) -> None:
+        pass
+
+    def poll(self) -> int | None:
+        return 0 if self.ended else None
+
+    def terminate(self) -> None:
+        self.ended = True
+
+    def wait(self, timeout: float) -> int:
+        return 0
+
+
+def check_virtual_microphone() -> None:
+    started: list[FakeProcess] = []
+    commands: list[list[str]] = []
+    def node(node_id: int, name: str, client: int, media_class: str = "Audio/Source") -> dict:
+        return {"id": node_id, "type": "PipeWire:Interface:Node",
+                "info": {"props": {"node.name": name, "client.id": client, "media.class": media_class}}}
+
+    def client(client_id: int, name: str, pid: int) -> dict:
+        return {"id": client_id, "type": "PipeWire:Interface:Client",
+                "info": {"props": {"application.name": name, "application.process.id": pid}}}
+
+    def link(source: int, listener: int) -> dict:
+        return {"type": "PipeWire:Interface:Link", "info": {"output-node-id": source, "input-node-id": listener}}
+
+    # this process (client 1) records from the headset (node 10); our microphone is node 20
+    headset_setting = {"subject": 0, "key": "default.configured.audio.source", "value": {"name": "my_headset"}}
+    settings = {"props": {"metadata.name": "default"},
+                "metadata": [headset_setting,
+                             {"subject": 0, "key": "default.audio.source", "value": {"name": "my_headset"}}]}
+    dump = [client(1, "python", os.getpid()), client(2, "Effects", 4242),
+            node(10, "my_headset", 3), node(20, "enm156_denoised", 4), node(21, "enm156_denoised_sink", 4),
+            node(30, "our capture", 1, "Stream/Input/Audio"), link(10, 30), settings]
+
+    def popen(command: list[str], **_: object) -> FakeProcess:
+        started.append(FakeProcess(command))
+        return started[-1]
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(dump))
+
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    loopback, player = (process.command for process in started)
+    check(loopback[0] == "pw-loopback" and any("media.class=Audio/Source" in part for part in loopback)
+          and player[0] == "pw-cat" and "enm156_denoised_sink" in player and "16000" in player and mic.active,
+          "start: pw-loopback makes the source, pw-cat plays into its sink at the model's sample rate")
+    mic.write(torch.tensor([0.5, -2.0]))
+    check(started[1].written == struct.pack("<2f", 0.5, -1.0), "write: 32-bit float samples, limited to +-1")
+
+    def metadata_commands(since: int) -> list[list[str]]:
+        return [command[3:] for command in commands[since:] if command[0] == "pw-metadata"]
+
+    mic.set_default(True, settle_seconds=0)
+    check(metadata_commands(0) == [["30", "target.object", "my_headset"],
+                                   ["0", "default.configured.audio.source", '{"name": "enm156_denoised"}']]
+          and mic.is_default,
+          "set_default: our own capture is told to stay on the real microphone, then ours becomes the default")
+    before_stop = len(commands)
+    mic.stop()
+    check(metadata_commands(before_stop) == [["0", "default.configured.audio.source", '{"name": "my_headset"}'],
+                                             ["-d", "30", "target.object"]]
+          and not mic.is_default and all(process.ended for process in started) and not mic.active,
+          "stop: the default from before is put back, our capture is let go, both processes are ended")
+    mic.stop()
+    check(len(started) == 2, "stop twice does nothing more")
+
+    check(feedback_through(dump) is None, "no feedback while our capture hears the headset")
+    check(feedback_through([*dump, link(20, 30)]) == "this script itself",
+          "feedback: our capture connected to our own microphone")
+    # an effects program (client 2): its filter (node 40) hears the default, our capture hears its source (node 41)
+    effects = [node(40, "filter", 2, "Stream/Input/Audio"), node(41, "effects_source", 2), link(41, 30)]
+    through_effects = [item for item in dump if item != link(10, 30)] + effects
+    check(feedback_through([*through_effects, link(10, 40)]) is None,
+          "no feedback while the effects program hears the headset")
+    check(feedback_through([*through_effects, link(20, 40)]) == "Effects",
+          "feedback: a program that hears our microphone and owns the source our capture hears, by its name")
+
+    real_dump = list(dump)
+    dump[:] = [*through_effects, link(20, 40)]  # as PipeWire looks once ours is the default
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    before = len(commands)
+    try:
+        mic.set_default(True, settle_seconds=0)
+        refusal = ""
+    except RuntimeError as error:
+        refusal = str(error)
+    check("Effects" in refusal and not mic.is_default
+          and metadata_commands(before)[-2] == ["0", "default.configured.audio.source", '{"name": "my_headset"}'],
+          "set_default: with feedback it is refused, naming the program, and the default is put back")
+    mic.stop()
+
+    dump[:] = [item for item in real_dump if item is not settings]  # no default configured this time
+    dump.append({"props": {"metadata.name": "default"}, "metadata": []})
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    mic.set_default(True, settle_seconds=0)
+    mic.set_default(False)
+    check(metadata_commands(0)[-1] == ["-d", "0", "default.configured.audio.source"] and mic.pinned == [],
+          "with no default configured before, ours is removed instead of replaced")
+    started[-1].broken = True
+    mic.write(torch.zeros(4))
+    check(not mic.active and all(process.ended for process in started), "a player that has gone stops the microphone")
+
+    dump.clear()  # PipeWire never shows the nodes
+    try:
+        VirtualMicrophone(16000, run=run, popen=popen).start(wait_seconds=0.2)
+        failed = False
+    except RuntimeError:
+        failed = True
+    check(failed and started[-1].ended, "if the microphone never appears, start fails and cleans up")
+
+
+class FakeError(Exception):
+    pass
+
+
+class FakeStream:
+    """A sound card stream that hands out a ramp and keeps what is written; after
+    `signal_after` blocks it lets the made-up keyboard go on."""
+    opened: list["FakeStream"] = []
+
+    def __init__(self, device: object = None, **form: object) -> None:
+        if device == "broken" or device == ("broken", None):
+            raise FakeError("Error querying device -1")
+        self.device, self.form = device, form
+        self.latency = (0.01, 0.02)
+        self.written: list[np.ndarray] = []
+        self.reads = 0
+        self.go_on: threading.Event | None = None
+        FakeStream.opened.append(self)
+
+    def __enter__(self) -> "FakeStream":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        pass
+
+    def read(self, frames: int) -> tuple[np.ndarray, bool]:
+        self.reads += 1
+        if self.go_on is not None and self.reads % 10 == 0:
+            self.go_on.set()
+            time.sleep(0.02)  # time for the keyboard thread to act
+        return np.full((frames, 1), 0.01 * (self.reads % 7), dtype=np.float32), False
+
+    def write(self, frames: np.ndarray) -> None:
+        self.written.append(frames.copy())
+
+
+class FakeKeyboard:
+    """Lines for sys.stdin, each handed out when the sound card has played some more blocks."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self.lines, self.go_on = lines, threading.Event()
+
+    def isatty(self) -> bool:
+        return False
+
+    def __iter__(self) -> Iterator[str]:
+        for line in self.lines:
+            self.go_on.clear()
+            self.go_on.wait(timeout=10)
+            yield line
+
+
+def run_live_mode(lines: list[str], **options: object) -> tuple[str, list[FakeStream]]:
+    """live_demo.live with the made-up sound card and keyboard: what it printed, the streams it opened."""
+    model, cfg = small_model("snn")
+    keyboard = FakeKeyboard(lines)
+    FakeStream.opened = []
+
+    def stream(device: object = None, **form: object) -> FakeStream:
+        made = FakeStream(device, **form)
+        if not isinstance(device, str) or device != "cable":
+            made.go_on = keyboard.go_on
+        return made
+
+    fake = types.SimpleNamespace(Stream=stream, OutputStream=stream, PortAudioError=FakeError)
+    real = (live_demo.import_sounddevice, live_demo.unavailable, sys.stdin)
+    live_demo.import_sounddevice, live_demo.unavailable, sys.stdin = lambda: fake, lambda: "no PipeWire here", keyboard
+    try:
+        printed = quiet(lambda: live_demo.live(model, cfg, CPU, **options))
+    finally:
+        live_demo.import_sounddevice, live_demo.unavailable, sys.stdin = real
+    return printed, FakeStream.opened
+
+
+def check_live_mode() -> None:
+    printed, (card,) = run_live_mode(["m\n", "d\n", "q\n"], microphone=3, speakers="headset", latency="high")
+    check(card.device == (3, "headset") and card.form["samplerate"] == 16000 and card.form["blocksize"] == 64
+          and card.form["latency"] == "high",
+          "live opens the chosen microphone and speakers at the model's sample rate, one hop per block")
+    check(len(card.written) >= 20 and all(block.shape == (64, 1) for block in card.written),
+          "every block read is played, as one column of frames")
+    check("mic: no PipeWire here" in printed and "--send-to" in printed,
+          "m without PipeWire and without --send-to says what is missing and what to pass")
+    check("Whole run:" in printed and "delay 8 ms" in printed,
+          "it prints the delay at the start and the timing at the end")
+
+    printed, (card, cable) = run_live_mode(["m\n", "q\n"], send_to="cable")
+    check("latency" not in card.form and "latency" not in cable.form,
+          "without --latency the sound card's buffers are left to the sound card")
+    check(cable.device == "cable" and 0 < len(cable.written) < len(card.written),
+          "--send-to: a second output gets the blocks from the moment m is pressed")
+
+    message = stopped_with(lambda: run_live_mode(["q\n"], microphone="broken"))
+    check("Couldn't open the microphone" in message and "--list-devices" in message,
+          "a sound card that can't be opened is an error that points to --list-devices")
+    real_wsl = live_demo.on_wsl
+    live_demo.on_wsl = lambda: True
+    try:
+        message = stopped_with(lambda: run_live_mode(["q\n"], microphone="broken"))
+    finally:
+        live_demo.on_wsl = real_wsl
+    check("libasound2-plugins" in message and ".asoundrc" in message and "--latency high" in message,
+          "on WSL the error says how sound gets through to Windows")
+
+    fake = types.SimpleNamespace(query_devices=lambda: [{"name": "speakers", "max_input_channels": 0,
+                                                         "max_output_channels": 2}])
+    real_import = live_demo.import_sounddevice
+    live_demo.import_sounddevice = lambda: fake
+    try:
+        printed = quiet(live_demo.list_devices)
+    finally:
+        live_demo.import_sounddevice = real_import
+    check("Microphones (--microphone): none" in printed and "No microphone was found" in printed
+          and "0  speakers" in printed, "--list-devices says so when there is no microphone")
 
 
 def check_messages() -> None:
@@ -211,6 +511,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         check_recordings(Path(tmp), wav)
     check_live_loop(wav)
+    check_keys()
+    check_virtual_microphone()
+    check_live_mode()
     check_messages()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)

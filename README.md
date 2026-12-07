@@ -125,8 +125,30 @@ holds the settings it was trained with, so there is nothing else to set:
 .venv/bin/python src/live_demo.py runs/default/model.pt --input noisy.wav --output denoised.wav
 ```
 
-Live, Enter switches between the denoised and the unprocessed sound, and `q` + Enter stops. The sound
-is delayed by one frame (`stft.n_fft` samples, 32 ms with the defaults) plus the sound card's own delay.
+Live, two rows are kept up to date in the terminal: what is switched on, and under it how much of
+real time the model needs, or the answer to a key that couldn't do its job. These keys work while it runs:
+
+| key | |
+|---|---|
+| `d` | denoising on / off. Off plays the unprocessed sound, delayed alike, so only the noise changes |
+| `l` | listening on / off: the sound in your own headphones |
+| `m` | microphone for other programs on / off: a call or a recorder can pick "Denoised microphone" as its input |
+| `s` | make that microphone the system's default, or put the one from before back. Refused, with the reason, if the script would then get its own sound back, as with an effects program that follows the default |
+| `q` | stop; the microphone is removed and the default put back |
+
+The sound is delayed by one frame (`stft.n_fft` samples, 32 ms with the defaults) plus the sound card's
+own delay. In the other program, turn its own noise suppression off, or you hear both.
+
+The microphone for other programs is made with PipeWire, which most current Linux desktops run. On
+Windows and macOS a program can't make one without a driver: install a virtual cable (VB-CABLE on
+Windows, BlackHole on macOS), find its input with `--list-devices` and pass it as `--send-to`; `m` then
+switches sending to it, and the other program picks the cable's output as its microphone.
+`--microphone` and `--speakers` choose other devices than the system's defaults.
+
+On WSL, sound goes through WSLg to Windows, and the script only reaches it once ALSA is bridged to
+WSLg's PulseAudio server; when it can't open a sound device it prints the steps. `--latency high` helps
+if the sound crackles there. A microphone for other programs can't be made from inside WSL.
+
 A recording runs through the same blocks as live sound, and the script prints how much of real time the
 model needs on your machine, so you can tell whether it would keep up live.
 
@@ -225,6 +247,7 @@ types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
 | `src/denoiser/filterbank.py` | learned encoder/decoder that can replace the STFT (not used by the denoiser yet) |
 | `src/denoiser/stream.py` | live, chunk-by-chunk denoising |
 | `src/live_demo.py` | listen to a checkpoint: microphone or a recording through `stream.py` |
+| `src/denoiser/virtual_mic.py` | a microphone other programs can pick, for `live_demo.py` (PipeWire) |
 | `src/denoiser/pesq_loss.py` | differentiable PESQ loss for `train_pesq.py` |
 | `legacy/` | the original single-file experiments |
 

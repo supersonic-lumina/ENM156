@@ -5,12 +5,24 @@ live, or a recording.
   .venv/bin/python src/live_demo.py runs/default/model.pt                    # microphone -> speakers
   .venv/bin/python src/live_demo.py runs/default/model.pt --input noisy.wav  # play noisy, then denoised
   .venv/bin/python src/live_demo.py runs/default/model.pt --input noisy.wav --output denoised.wav
+  .venv/bin/python src/live_demo.py --list-devices                           # for the options below
 
 The checkpoint holds the settings it was trained with, so nothing else has to be set.
 Live, the audio goes through denoiser.stream.StreamingDenoiser in blocks of stft.hop
 samples, the same way as offline, delayed by stft.n_fft samples plus the sound card's
-own delay. While it runs, Enter switches between the denoised and the unprocessed
-sound (delayed alike, so only the noise changes), and q + Enter stops.
+own delay. A status line shows what is on and how the model keeps up, and these keys
+work while it runs:
+
+  d  denoising on / off (off: the unprocessed sound, delayed alike, so only the noise changes)
+  l  listening on / off (the sound in your own speakers or headphones)
+  m  microphone for other programs on / off: they can pick "Denoised microphone" as input
+  s  make that microphone the system's default, or put the one from before back
+  q  stop
+
+The microphone for other programs is made with PipeWire, which most current Linux
+desktops run. On other systems, install a virtual cable (VB-CABLE on Windows,
+BlackHole on macOS) and pass its input as --send-to: m then switches sending to it.
+--microphone and --speakers pick other devices than the system's defaults.
 
 A recording goes through the same blocks, which also measures whether the model keeps
 up with real time on this machine. With --output nothing is played, so no sound card
@@ -22,6 +34,9 @@ The microphone and the speakers need the sounddevice package (see requirements.t
 (--set data.device=cpu).
 """
 import argparse
+import contextlib
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -39,10 +54,13 @@ from denoiser.config import UNCHECKED, add_config_args, describe_device, get_dev
 from denoiser.model import describe_model, load_checkpoint
 from denoiser.pipeline import enhance, filterbank
 from denoiser.stream import StreamingDenoiser
+from denoiser.virtual_mic import DESCRIPTION, VirtualMicrophone, unavailable
 
 ReadBlock = Callable[[], torch.Tensor]  # the next stft.hop samples from the microphone
-WriteBlock = Callable[[torch.Tensor], None]  # stft.hop samples to the speakers
-REPORT_SECONDS = 2.0  # live: how often the load line is printed
+WriteBlock = Callable[[torch.Tensor], None]  # stft.hop samples to a sound card or a program
+Device = int | str | None  # sounddevice's: an index, a part of the name, None = the system's default
+STATUS_SECONDS = 0.5  # live: how often the status line is renewed
+MESSAGE_SECONDS = 5.0  # live: how long the answer to a key takes the status line's place
 
 
 def why_not_live(cfg: dict[str, Any]) -> str | None:
@@ -134,65 +152,209 @@ def denoise_recording(model: torch.nn.Module, cfg: dict[str, Any], wav: torch.Te
         return enhance(model, wav.to(device), cfg).cpu()
 
 
+def on_wsl() -> bool:
+    try:
+        return "microsoft" in Path("/proc/sys/kernel/osrelease").read_text().lower()
+    except OSError:
+        return False
+
+
+def sound_hint() -> str:
+    """What usually helps when no sound device can be used, for the end of an error message."""
+    if on_wsl():
+        return ("This is WSL, where sound goes through WSLg's PulseAudio server and programs that use ALSA need a\n"
+                "bridge to it: sudo apt install libasound2-plugins, then put these two lines in ~/.asoundrc:\n"
+                "  pcm.default pulse\n  ctl.default pulse\n"
+                "Windows also has to allow desktop apps to use the microphone (Settings > Privacy > Microphone).\n"
+                "If the sound crackles, try --latency high.")
+    return "--list-devices shows the devices there are; --microphone and --speakers choose among them."
+
+
 def import_sounddevice() -> ModuleType:
     try:
         import sounddevice
-    except (ImportError, OSError) as error:  # OSError: the package is there, the PortAudio library isn't
+    except ImportError as error:
         raise SystemExit(
             f"The microphone and the speakers need the sounddevice package ({error}).\n"
             "Install it with: .venv/bin/pip install sounddevice (on Linux also: sudo apt install libportaudio2)\n"
             "Without it, a recording can still be denoised to a file: --input noisy.wav --output denoised.wav"
         ) from error
+    except Exception as error:  # noqa: BLE001  the package's own errors can't be named before it is imported:
+        # OSError when the PortAudio library is missing, its PortAudioError when no sound system answers
+        raise SystemExit(
+            f"The sounddevice package couldn't start the sound system ({error}).\n"
+            "On Linux it needs the PortAudio library (sudo apt install libportaudio2) and a running sound\n"
+            "server (PipeWire or PulseAudio).\n"
+            + (f"{sound_hint()}\n" if on_wsl() else "")
+            + "Without sound, a recording can still be denoised to a file: --input noisy.wav --output denoised.wav"
+        ) from error
     return sounddevice
 
 
-class Switch:
-    """What the listener asked for from the keyboard: Enter switches between the denoised
-    and the unprocessed sound, q + Enter (or the end of the input) stops."""
+class Controls:
+    """What is switched on, changed by the listener's keys while the sound runs."""
 
-    def __init__(self) -> None:
-        self.denoised = True
+    def __init__(self, send: Callable[[bool], str | None] | None = None,
+                 make_default: Callable[[bool], str | None] | None = None) -> None:
+        """send(on) and make_default(on) do the switching for the m and s keys; each returns
+        None when it worked, else why it didn't. Left out, the key says it isn't available."""
+        self.denoise = True
+        self.listen = True
+        self.sending = False  # to the microphone for other programs
+        self.default = False  # that microphone is the system's default
         self.running = True
+        self.message = ""  # the answer to the last key, shown in the status line's place for a while
+        self.message_until = 0.0
+        self.message_is_new = False  # not shown yet: the status line is renewed at once
+        self._send, self._make_default = send, make_default
 
-    def handle(self, line: str) -> None:
-        if line.strip().lower() == "q":
-            self.running = False
+    def _switch(self, name: str, action: Callable[[bool], str | None] | None, what: str) -> None:
+        wanted = not getattr(self, name)
+        problem = "not available here" if action is None else action(wanted)
+        if problem is None:
+            setattr(self, name, wanted)
         else:
-            self.denoised = not self.denoised
-            print("  now playing: " + ("denoised" if self.denoised else "unprocessed"), flush=True)
+            self.say(f"{what}: {problem}")
 
-    def listen(self) -> None:
-        """Reads the keyboard in the background until the program ends."""
-        def read_lines() -> None:
-            for line in sys.stdin:
-                self.handle(line)
+    def say(self, message: str) -> None:
+        self.message, self.message_until = message, time.monotonic() + MESSAGE_SECONDS
+        self.message_is_new = True
+
+    def handle(self, key: str) -> None:
+        key = key.strip().lower()
+        if key == "q":
             self.running = False
-        threading.Thread(target=read_lines, daemon=True).start()
+        elif key == "d":
+            self.denoise = not self.denoise
+        elif key == "l":
+            self.listen = not self.listen
+        elif key == "m":
+            if self.sending and self.default:  # the default can't stay on a microphone that goes away
+                self._switch("default", self._make_default, "default")
+            self._switch("sending", self._send, "mic")
+        elif key == "s":
+            if self.sending:
+                self._switch("default", self._make_default, "default")
+            else:
+                self.say("default: switch the microphone for other programs on first (m)")
+
+    def status(self) -> str:
+        def flag(key: str, what: str, on: bool) -> str:
+            return f"[{key}] {what} {'ON' if on else 'off'}"
+        return "  ".join([flag("d", "denoise", self.denoise), flag("l", "listen", self.listen),
+                          flag("m", "mic", self.sending), flag("s", "default", self.default), "[q] quit"])
 
 
-def run_live(denoiser: StreamingDenoiser, read_block: ReadBlock, write_block: WriteBlock, switch: Switch,
-             sample_rate: int, max_blocks: int | None = None) -> Timing | None:
-    """Microphone blocks through the model to the speakers until `switch` stops it (or after
-    `max_blocks`). The model runs on every block, also while the unprocessed sound is played,
-    so it has heard everything when the listener switches back. Returns the timing of the
-    blocks, None if there were none."""
+def read_keys(controls: Controls) -> Callable[[], None]:
+    """Passes the listener's keys to `controls` from a background thread until the program
+    ends: single key presses in a terminal, else lines (a key and Enter). Returns what puts
+    the terminal back as it was, to call before the program ends."""
+    def from_lines() -> None:
+        for line in sys.stdin:
+            controls.handle(line)
+        controls.running = False
+
+    def from_windows_console() -> None:
+        import msvcrt
+        while controls.running:
+            controls.handle(msvcrt.getwch())
+
+    def from_terminal() -> None:
+        while controls.running:
+            controls.handle(sys.stdin.read(1))
+
+    def nothing() -> None:
+        pass
+
+    read, restore = from_lines, nothing
+    if sys.stdin.isatty() and sys.platform == "win32":
+        read = from_windows_console
+    elif sys.stdin.isatty():
+        import termios
+        import tty
+        settings = termios.tcgetattr(sys.stdin)
+        tty.setcbreak(sys.stdin.fileno())  # keys arrive one by one, without Enter and without being shown
+        read = from_terminal
+
+        def restore() -> None:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, settings)
+
+    threading.Thread(target=read, daemon=True).start()
+    return restore
+
+
+def fit(line: str, columns: int) -> str:
+    """The line cut to what one row of the terminal holds, so that it can be renewed in place."""
+    return line if len(line) < columns else line[:max(columns - 2, 0)] + "…"
+
+
+def show_status(controls: Controls, timing: Timing) -> None:
+    """Two rows, renewed in place in a terminal: what is switched on, and under it how the
+    model keeps up or, for a few seconds, the answer to a key (why something couldn't be
+    switched). Elsewhere every status is a new line, and an answer is printed once."""
+    load = f"load {100 * timing.load:.0f} % of real time, slowest block {1000 * timing.slowest_seconds:.1f} ms"
+    if timing.load > 1:
+        load = f"TOO SLOW: load {100 * timing.load:.0f} % of real time, the sound breaks up"
+    is_new, controls.message_is_new = controls.message_is_new, False
+    if not sys.stdout.isatty():
+        print(f"{controls.status()} | {load}" + (f" | {controls.message}" if is_new else ""), flush=True)
+        return
+    second = f"! {controls.message}" if controls.message and time.monotonic() < controls.message_until else load
+    columns = shutil.get_terminal_size().columns
+    # write both rows, then go back up to the first, so the next renewal starts there again
+    print(f"\r\x1b[K{fit(controls.status(), columns)}\n\x1b[K{fit(second, columns)}\x1b[1A\r", end="", flush=True)
+
+
+def leave_status() -> None:
+    """Moves below the two status rows, so what is printed next doesn't overwrite them."""
+    if sys.stdout.isatty():
+        print("\n", flush=True)
+
+
+def run_live(denoiser: StreamingDenoiser, read_block: ReadBlock, play_block: WriteBlock, controls: Controls,
+             sample_rate: int, send_block: WriteBlock | None = None, max_blocks: int | None = None,
+             show: Callable[[Controls, Timing], None] | None = show_status) -> Timing | None:
+    """Microphone blocks through the model until `controls` stops it (or after `max_blocks`).
+    Each block goes to play_block (silence while listening is off) and, while sending is on,
+    to send_block. The model runs on every block, also while denoising is off, so it has
+    heard everything when it is switched on again. Returns the timing of the blocks, None
+    if there were none."""
     hop = denoiser.hop
-    delay = denoiser.latency - hop
-    waiting = torch.zeros(delay)  # unprocessed samples, held back as long as the model holds its own
+    waiting = torch.zeros(denoiser.latency - hop)  # unprocessed samples, held back as long as the model's
+    silence = torch.zeros(hop)
     timer = BlockTimer(hop / sample_rate)
-    report_every = max(round(REPORT_SECONDS * sample_rate / hop), 1)
-    while switch.running and (max_blocks is None or len(timer.times) < max_blocks):
+    status_every = max(round(STATUS_SECONDS * sample_rate / hop), 1)
+    while controls.running and (max_blocks is None or len(timer.times) < max_blocks):
         block = read_block()
         denoised = timer.run(denoiser, block).cpu()
         waiting = torch.cat([waiting, block])
         unprocessed, waiting = waiting[:hop], waiting[hop:]
-        write_block(denoised if switch.denoised else unprocessed)
-        if len(timer.times) % report_every == 0:
-            print("  " + timer.timing(last=report_every).describe(), flush=True)
+        out = denoised if controls.denoise else unprocessed
+        play_block(out if controls.listen else silence)
+        if controls.sending and send_block is not None:
+            send_block(out)
+        if show is not None and (len(timer.times) % status_every == 0 or controls.message_is_new):
+            show(controls, timer.timing(last=status_every))
     return timer.timing() if timer.times else None
 
 
-def live(model: torch.nn.Module, cfg: dict[str, Any], device: torch.device) -> None:
+def list_devices() -> None:
+    sounddevice = import_sounddevice()
+    devices = list(sounddevice.query_devices())
+    for kind, channels in (("Microphones (--microphone)", "max_input_channels"),
+                           ("Speakers and other outputs (--speakers, --send-to)", "max_output_channels")):
+        found = [(index, device["name"]) for index, device in enumerate(devices) if device[channels] > 0]
+        print(f"{kind}:" + ("" if found else " none"))
+        for index, name in found:
+            print(f"  {index:3d}  {name}")
+    if all(device["max_input_channels"] == 0 for device in devices) or not devices:
+        print(f"No microphone was found.\n{sound_hint()}")
+    else:
+        print("Pass the number, or a part of the name.")
+
+
+def live(model: torch.nn.Module, cfg: dict[str, Any], device: torch.device, microphone: Device = None,
+         speakers: Device = None, send_to: Device = None, latency: str | None = None) -> None:
     reason = why_not_live(cfg)
     if reason is not None:
         raise SystemExit(f"This model can't run live: {reason}.\n"
@@ -200,29 +362,77 @@ def live(model: torch.nn.Module, cfg: dict[str, Any], device: torch.device) -> N
     sounddevice = import_sounddevice()
     hop, sample_rate = cfg["stft"]["hop"], cfg["data"]["sample_rate"]
     denoiser = StreamingDenoiser(model, cfg, device)
+    form: dict[str, Any] = {"samplerate": sample_rate, "blocksize": hop, "channels": 1, "dtype": "float32"}
+    if latency is not None:  # else the sound card's own choice
+        form["latency"] = latency
     try:
-        stream = sounddevice.Stream(samplerate=sample_rate, blocksize=hop, channels=1, dtype="float32")
-    except sounddevice.PortAudioError as error:
-        raise SystemExit(f"Couldn't open the microphone and the speakers at {sample_rate} Hz: {error}") from error
+        stream = sounddevice.Stream(device=(microphone, speakers), **form)
+        cable = sounddevice.OutputStream(device=send_to, **form) if send_to is not None else None
+    except (sounddevice.PortAudioError, ValueError) as error:
+        raise SystemExit(f"Couldn't open the microphone and the speakers at {sample_rate} Hz: {error}\n"
+                         f"{sound_hint()}") from error
 
     def read_block() -> torch.Tensor:
         samples, _ = stream.read(hop)  # (hop, 1)
         return torch.from_numpy(samples[:, 0].copy())
 
-    def write_block(block: torch.Tensor) -> None:
-        stream.write(block.clamp(-1, 1).numpy().reshape(-1, 1))
+    def to_frames(block: torch.Tensor) -> Any:
+        return block.clamp(-1, 1).numpy().reshape(-1, 1)
 
-    switch = Switch()
-    with stream:
-        card_ms = 1000 * sum(stream.latency)
-        print(f"Live: delay {1000 * denoiser.latency / sample_rate:.0f} ms from the model's frames "
-              f"plus about {card_ms:.0f} ms from the sound card. Use headphones, or the speakers feed the microphone.\n"
-              "Enter switches between denoised and unprocessed, q + Enter stops.", flush=True)
-        switch.listen()
+    virtual = VirtualMicrophone(sample_rate) if cable is None and unavailable() is None else None
+
+    def send(on: bool) -> str | None:
+        """The m key: sending to the cable needs nothing; the virtual microphone is made or removed."""
+        if cable is not None:
+            return None
+        if virtual is None:
+            return f"{unavailable()}; on other systems pass a virtual cable as --send-to"
         try:
-            timing = run_live(denoiser, read_block, write_block, switch, sample_rate)
+            if on:
+                virtual.start()
+            else:
+                virtual.stop()
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            return str(error)
+        return None
+
+    def make_default(on: bool) -> str | None:
+        if virtual is None:
+            return "only for the microphone this script makes itself; choose the cable in the system's settings"
+        try:
+            virtual.set_default(on)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            return str(error)
+        return None
+
+    def send_block(block: torch.Tensor) -> None:
+        if cable is not None:
+            cable.write(to_frames(block))
+        elif virtual is not None:
+            virtual.write(block)
+
+    controls = Controls(send, make_default)
+    timing = None
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(stream)
+        if cable is not None:
+            stack.enter_context(cable)
+        if virtual is not None:
+            stack.callback(virtual.stop)  # also puts the default microphone back
+        card_ms = 1000 * sum(stream.latency)
+        target = "the cable of --send-to" if cable is not None else f'"{DESCRIPTION}"'
+        print(f"Live: delay {1000 * denoiser.latency / sample_rate:.0f} ms from the model's frames plus about "
+              f"{card_ms:.0f} ms from the sound card. Use headphones, or the speakers feed the microphone.\n"
+              f"Keys: d denoise, l listen, m microphone for other programs ({target}), s make it the default, q quit.\n"
+              "Load is the share of real time the model needs.",
+              flush=True)
+        stack.callback(read_keys(controls))
+        try:
+            timing = run_live(denoiser, read_block, lambda block: stream.write(to_frames(block)), controls,
+                              sample_rate, send_block)
         except KeyboardInterrupt:
-            timing = None
+            pass
+    leave_status()
     if timing is not None:
         print(f"Whole run: {timing.describe()}")
 
@@ -248,13 +458,31 @@ def recording(model: torch.nn.Module, cfg: dict[str, Any], device: torch.device,
     play(denoised, sample_rate, "it denoised")
 
 
+def device_arg(text: str) -> int | str:
+    """A device as --list-devices shows it: its number, or a part of its name."""
+    return int(text) if text.isdigit() else text
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("model", type=Path, help="a checkpoint (model.pt, best.pt, ...)")
+    ap.add_argument("model", type=Path, nargs="?", help="a checkpoint (model.pt, best.pt, ...)")
     ap.add_argument("--input", type=Path, help="denoise this recording instead of the microphone")
     ap.add_argument("--output", type=Path, help="with --input: write the denoised recording here instead of playing")
+    ap.add_argument("--list-devices", action="store_true", help="show the sound devices and stop")
+    ap.add_argument("--microphone", type=device_arg, help="live: the device to listen to (default: the system's)")
+    ap.add_argument("--speakers", type=device_arg, help="live: the device to play on (default: the system's)")
+    ap.add_argument("--latency", choices=("low", "high"),
+                    help="live: ask the sound card for small or large buffers instead of its own choice; "
+                         "high adds delay and can help when the sound crackles")
+    ap.add_argument("--send-to", type=device_arg,
+                    help="live: a second output that the m key switches, e.g. the input of a virtual cable")
     add_config_args(ap)
     args = ap.parse_args(argv)
+    if args.list_devices:
+        list_devices()
+        return
+    if args.model is None:
+        ap.error("a checkpoint is needed")
     if args.output is not None and args.input is None:
         ap.error("--output needs --input")
     if not args.model.is_file():
@@ -273,7 +501,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.input is not None:
         recording(model, cfg, device, args.input, args.output)
     else:
-        live(model, cfg, device)
+        live(model, cfg, device, args.microphone, args.speakers, args.send_to, args.latency)
 
 
 if __name__ == "__main__":
