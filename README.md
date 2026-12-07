@@ -45,6 +45,9 @@ git clone https://github.com/supersonic-lumina/ENM156.git
 cd ENM156
 ```
 ```bash
+sudo apt install python3-venv python3-dev build-essential   # pesq compiles a C extension
+```
+```bash
 python3 -m venv .venv
 ```
 ```bash
