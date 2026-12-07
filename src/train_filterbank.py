@@ -1,6 +1,6 @@
 """
 Step 1 of two-step training: learns the encoder/decoder of [filterbank]
-(denoiser/filterbank.py) so that the ideal mask on its latent,
+(src/denoiser/filterbank.py) so that the ideal mask on its latent,
 |E(clean)| / (|E(clean)| + |E(noise)|), applied to E(noisy) and decoded,
 gives back the clean speech. The loss is the SNR of that output, plus a
 differentiable PESQ loss when filterbank.pesq_weight is above 0, on random
@@ -9,9 +9,9 @@ mask on this latent could get, and is the representation a denoiser would
 then learn to mask (step 2). Validation shows the same ideal mask on the
 causal STFT of [stft] next to it.
 
-  .venv/bin/python train_filterbank.py
-  .venv/bin/python train_filterbank.py --set filterbank.filters=512 --set filterbank.output_dir=runs/fb512
-  .venv/bin/python train_filterbank.py --set filterbank.pesq_weight=1 --set filterbank.output_dir=runs/fb_pesq
+  .venv/bin/python src/train_filterbank.py
+  .venv/bin/python src/train_filterbank.py --set filterbank.filters=512 --set filterbank.output_dir=runs/fb512
+  .venv/bin/python src/train_filterbank.py --set filterbank.pesq_weight=1 --set filterbank.output_dir=runs/fb_pesq
 """
 import argparse
 import random

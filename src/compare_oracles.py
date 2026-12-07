@@ -16,8 +16,8 @@ These are upper bounds: what a denoiser predicting the mask perfectly would
 reach, not what one will. Runs on the CPU: every clip has its own length,
 and on the GPU each new length is tuned again.
 
-  .venv/bin/python compare_oracles.py --filterbank runs/filterbank/filterbank.pt
-  .venv/bin/python compare_oracles.py --stft 128/32 --filterbank runs/fb_k128_s32/filterbank.pt
+  .venv/bin/python src/compare_oracles.py --filterbank runs/filterbank/filterbank.pt
+  .venv/bin/python src/compare_oracles.py --stft 128/32 --filterbank runs/fb_k128_s32/filterbank.pt
 """
 import argparse
 

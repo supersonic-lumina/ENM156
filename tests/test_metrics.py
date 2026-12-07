@@ -2,7 +2,7 @@
 Checks the quality measures on made-up speech, without a dataset:
   - evaluate.py's PESQ / STOI / ESTOI: a clean clip scores near the top
     against itself, and lower the more noise is added
-  - denoiser/pesq_loss.py: its FFT filter gives what torchaudio's lfilter
+  - src/denoiser/pesq_loss.py: its FFT filter gives what torchaudio's lfilter
     gives, and the differentiable PESQ ranks clean above noisy and has a
     finite gradient
 These catch a broken install or an API change of pesq, pystoi or torch-pesq.
@@ -17,7 +17,7 @@ import torch
 from torchaudio.functional import lfilter
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 from denoiser.pesq_loss import fft_lfilter, make_pesq_loss  # noqa: E402
 from evaluate import score_pair  # noqa: E402
 from fake_audio import noise, speech  # noqa: E402  (tests/ is on the path: this file's folder)

@@ -36,7 +36,7 @@ body:
       description: Exact commands and settings, starting from a clean checkout if you can.
       placeholder: |-
         1. Set model.type = "ssn" in config.local.toml
-        2. Run `python train_pesq.py --unchecked-settings`
+        2. Run `python src/train_pesq.py --unchecked-settings`
     validations:
       required: true
       min_length: 20

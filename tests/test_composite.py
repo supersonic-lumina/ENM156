@@ -1,5 +1,5 @@
 """
-Checks the composite measures of denoiser/metrics.py on made-up voiced sound,
+Checks the composite measures of src/denoiser/metrics.py on made-up voiced sound,
 without a dataset:
   - a clip against itself gets the best scores: LLR and WSS 0, SSNR at its
     35 dB cap, CSIG / CBAK / COVL at 5
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from denoiser.metrics import composite, llr, ssnr, wss  # noqa: E402
 
 SR = 16000

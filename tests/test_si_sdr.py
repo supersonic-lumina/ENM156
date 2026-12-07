@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from evaluate import add_improvement, by_name, compute_si_sdr, evaluate_model, mean_scores  # noqa: E402
 
 failures: list[str] = []

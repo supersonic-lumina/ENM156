@@ -8,8 +8,8 @@ deviation over each 28th validation clip). --by picks what is removed:
   weights   the least important single weights
   inputs    whole inputs, the ones with the least important weights overall
 
-  .venv/bin/python prune.py runs/snn_full/model.pt runs/pruned/start.pt --keep 0.25
-  .venv/bin/python train_pesq.py --set pesq.init_from=runs/pruned/start.pt --set train.epochs=5 \
+  .venv/bin/python src/prune.py runs/snn_full/model.pt runs/pruned/start.pt --keep 0.25
+  .venv/bin/python src/train_pesq.py --set pesq.init_from=runs/pruned/start.pt --set train.epochs=5 \
       --set train.output_dir=runs/pruned     # fine-tune it
 """
 import argparse
