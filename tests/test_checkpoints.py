@@ -19,7 +19,7 @@ from pathlib import Path
 
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from denoiser.config import load_config  # noqa: E402
 from denoiser.model import CheckpointSaver, load_checkpoint, make_model, save_checkpoint  # noqa: E402
 

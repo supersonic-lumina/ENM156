@@ -1,12 +1,12 @@
 """
 Quality of the speech denoiser: SI-SDR, PESQ, STOI and ESTOI, and the composite
 measures VoiceBank-DEMAND papers report (CSIG, CBAK, COVL and segmental SNR,
-see denoiser/metrics.py). Scores the noisy input and the denoised output
+see src/denoiser/metrics.py). Scores the noisy input and the denoised output
 against the clean reference, so the improvement the model brings is visible
 next to the baseline.
 
-  .venv/bin/python evaluate.py                       # score <train.output_dir>/samples/*/
-  .venv/bin/python evaluate.py --model runs/default/model.pt --num-clips 100
+  .venv/bin/python src/evaluate.py                       # score <train.output_dir>/samples/*/
+  .venv/bin/python src/evaluate.py --model runs/default/model.pt --num-clips 100
 
 With --model, the clean and noisy scores don't depend on the model, so they
 are cached per clip in runs/eval_cache.json and only computed once.

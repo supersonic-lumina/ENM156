@@ -139,7 +139,7 @@ General conventions:
 - **Mutability:** Avoid mutable state when possible. Always prefer immutable data structures.
 - **Imports:** Avoid wildcard imports when practical.
 - **Configuration:** Keep your local configuration outside of the source code. If you add a local config, make sure its gitignored
-- **New settings:** Add a new setting in two places: in `config.toml`, with its default and a comment saying what it does, and in `SETTINGS` in `denoiser/config.py`, with the values it may have (type, and choices or limits where they apply). `tests/test_config.py` fails if the two disagree.
+- **New settings:** Add a new setting in two places: in `config.toml`, with its default and a comment saying what it does, and in `SETTINGS` in `src/denoiser/config.py`, with the values it may have (type, and choices or limits where they apply). `tests/test_config.py` fails if the two disagree.
 
 ## Testing
 

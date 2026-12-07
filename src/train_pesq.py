@@ -10,10 +10,10 @@ back into audio and scored with a differentiable PESQ estimate against the
 clean piece. Model and STFT settings come from `config.toml`, like `train.py`;
 clips per batch is `pesq.batch_size`.
 
-  .venv/bin/python train_pesq.py --set train.output_dir=runs/pesq
-  .venv/bin/python train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0 \
+  .venv/bin/python src/train_pesq.py --set train.output_dir=runs/pesq
+  .venv/bin/python src/train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0 \
       --set train.output_dir=runs/mse   # MSE only
-  .venv/bin/python train_pesq.py --set pesq.init_from=runs/x/model.pt --set train.lr=1e-4 \
+  .venv/bin/python src/train_pesq.py --set pesq.init_from=runs/x/model.pt --set train.lr=1e-4 \
       --set train.epochs=5 --set train.output_dir=runs/x_pesq     # fine-tune a trained model
 """
 import argparse
