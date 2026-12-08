@@ -197,7 +197,8 @@ def fetch_issue(number: int) -> dict | None:
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
     if result.returncode == 0:
         return json.loads(result.stdout)
-    if "(HTTP 410)" in result.stderr:
+    # gh prints "gh: <message> (HTTP 410)", or "gh: HTTP 410" if the response has no message
+    if re.search(r"\bHTTP 410\b", result.stderr):
         print(f"#{number} skipped: deleted")
         return None
     print(result.stderr, end="", file=sys.stderr)
