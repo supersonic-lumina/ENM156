@@ -4,10 +4,8 @@
 #   python3 -m venv .venv
 #   .venv/bin/pip install -r requirements.txt
 #
-# GPU: if you need a specific CUDA build of PyTorch, install torch and
-# torchaudio from https://pytorch.org/get-started/locally/ first, then run
-# the command above. pip keeps the version you already have if it satisfies
-# the constraints below.
+# GPU: older NVIDIA cards and machines without a GPU need a different PyTorch
+# build, installed first: see docs/setup-linux.md, step 3.
 
 # --- Core: training, data loading, live denoising ---
 torch>=2.1

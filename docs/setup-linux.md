@@ -36,7 +36,9 @@ python3 --version
  
 Ubuntu 24.04 ships Python 3.12, which is fine. Ubuntu 22.04 ships 3.10, which is too old: use a
 newer Ubuntu release, or install a newer Python (for example with
-[`uv`](https://docs.astral.sh/uv/) or the deadsnakes PPA).
+[`uv`](https://docs.astral.sh/uv/) or the deadsnakes PPA). Then create the environment in step 3
+with that Python, for example `python3.12 -m venv .venv`. From deadsnakes, also install
+`python3.12-venv` and `python3.12-dev`.
  
 ## 2. Get the code
  
@@ -83,15 +85,22 @@ python3 -m venv .venv
  
 You don't need to "activate" it: the commands in this project call `.venv/bin/python` directly.
  
-**GPU:** pip's default PyTorch build needs only a working NVIDIA driver, but it doesn't support
-older cards such as the GTX 10xx series: torch installs without errors and then can't use the
-GPU. In these cases, install torch before the dependencies:
+**GPU:** pip's default PyTorch build needs an NVIDIA card with compute capability 7.5 or higher
+(GTX 16xx, RTX 20xx and later) and driver 580 or newer. To see yours:
  
-- Older NVIDIA GPU (GTX 10xx and earlier), the CUDA 12.6 build:
+```bash
+nvidia-smi --query-gpu=name,compute_cap,driver_version --format=csv
+```
+ 
+Update the driver if it's below 580. On a card below 7.5, the default build installs without
+errors but can't use the GPU. For such a card, or without a GPU, install torch before the
+dependencies:
+ 
+- Compute capability 5.0 to 7.0, such as the GTX 900 and 1000 series: the CUDA 12.6 build
   ```bash
   .venv/bin/pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
   ```
-- No GPU, the CPU build, which is much smaller:
+- No GPU, or compute capability below 5.0: the CPU build, which is much smaller
   ```bash
   .venv/bin/pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
   ```
@@ -105,7 +114,7 @@ Then install the dependencies. pip keeps the torch you already installed:
 .venv/bin/pip install -r requirements.txt
 ```
  
-With the default PyTorch build this downloads several GB, so the first install takes a while.
+With a CUDA build of PyTorch this downloads several GB, so the first install takes a while.
  
 ## 4. Get the dataset
  
@@ -160,7 +169,8 @@ much slower.
 | `SyntaxError` or `No module named tomllib` | Your Python is older than 3.11. See step 1. |
 | `OSError: sndfile library not found` | `sudo apt install libsndfile1` |
 | `Found no NVIDIA driver` or `No CUDA GPUs are available` | Check the NVIDIA driver with `nvidia-smi`. On WSL, see the [Windows guide](setup-windows.md#5-gpu-support-optional). |
-| `no kernel image is available for execution on the device` | The PyTorch build doesn't support your GPU. Run `.venv/bin/pip uninstall -y torch torchaudio`, then install the CUDA 12.6 build as in [step 3](#3-create-the-environment-and-install-dependencies). |
+| `The NVIDIA driver on your system is too old` | Update the NVIDIA driver to 580 or newer. On WSL, update the Windows driver. |
+| `... is not compatible with the current PyTorch installation` or `no kernel image is available for execution on the device` | The PyTorch build doesn't support your GPU. Delete the environment with `rm -rf .venv` and do [step 3](#3-create-the-environment-and-install-dependencies) again with the build for your card. |
 | Out of memory while loading data or training | In `config.local.toml`, lower `train.max_train` or `train.batch_size`, or set `data.audio_device = "cpu"` |
 | `No train-*.parquet files in ...` | `data.voicebank_dir` points at the wrong folder. See steps 4 and 5. |
 | `Hash Sum mismatch` during `apt install` or `apt update` | The download is being corrupted on the way, which is common on WSL. Switch to HTTPS with the command below the table, then run `sudo apt clean`, `sudo apt update`, and install again. |
