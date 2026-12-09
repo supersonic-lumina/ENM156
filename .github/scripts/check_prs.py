@@ -165,7 +165,7 @@ def title_blockers(title: str, closes: list[int]) -> list[Blocker]:
     if not match:
         return [Blocker("title isn't `type(scope): summary (#N)`",
                         f"Change the title to `type(scope): summary (#N)`, like "
-                        f"`feat(train): optional gradient clipping (#16)`. The type is one of: "
+                        f"`feat(train): add optional gradient clipping (#16)`. The type is one of: "
                         f"{', '.join(TYPES)}. The scope is the part of the project it changes, "
                         f"and #N is the issue it closes.")]
     blockers = []

@@ -90,17 +90,31 @@ Each PR is squash-merged into one commit on `main`. Its title is the **PR title*
 
 ## Pull requests
 
-PR titles use [Conventional Commits](https://www.conventionalcommits.org/):
+PR titles use [Conventional Commits](https://www.conventionalcommits.org/) and end with the issue the PR closes:
 
 ```
-<type>(optional scope): <short summary in imperative mood>
+<type>(<scope>): <short summary in imperative mood> (#<issue>)
 ```
 
-- Fill in the PR template completely, especially `Closes #<issue>` (TODO: does not exist yet).
+The type is one of the [branch types](#branch-types), and the scope is the part of the project the PR changes. For example: `feat(train): add optional gradient clipping (#16)`.
+
+- Fill in the [PR template](.github/pull_request_template.md). `Closes #<issue>` links the issue, and Changes and How it was checked are required. The hint under each heading says what goes there.
 - Keep PRs small and focused for a meaningful review process. Aim for under about 400 changed lines. Split large work into smaller PRs.
 - Open as **Draft** while work is in progress.
 - Preferrably update tests and documentation with your code, not afterwards.
 - Don't mix refactoring or formatting changes with functional changes.
+
+### PR check
+
+An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when a PR is opened, edited, pushed to or marked ready, and the PR can't be merged until it passes. Drafts aren't checked. It blocks a PR that:
+
+- closes no issue
+- closes an issue that's already closed, is labeled `wontfix`, `duplicate` or `invalid`, has open sub-issues the PR doesn't close too, has no type, or fails the [issue check](#issues)
+- has a title that doesn't follow the format above
+- is missing a required section of the template, or has one that's too short
+- is ready for review while a PR or issue it depends on isn't finished: one listed under Depends on, the PR whose branch it's into, or an issue that blocks one it closes
+
+A blocked PR gets a comment that lists what blocks it and how to fix each. The comment is kept up to date and goes away once nothing blocks the PR. Fixing something outside the PR, like an issue it closes, doesn't start the check again, so re-run it from the PR's Checks tab.
 
 ### Definition of done
 
@@ -108,7 +122,7 @@ Checklist for when a PR can be merged:
 - [ ] At least 1 approving review
 - [ ] All review feedback implemented
 - [ ] All comments are reasonably responded to and/or resolved
-- [ ] The PR is linked to an issue which it resolves
+- [ ] The [PR check](#pr-check) passes
 
 Only **Squash and merge** is allowed to keep commit history clean. The branch is deleted automatically.
 
