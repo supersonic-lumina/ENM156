@@ -261,10 +261,13 @@ def test_dependencies() -> None:
           and found[0].fix == "Once this PR works without #93, take it out of Depends on.",
           "one closed without being merged blocks it too, and the fix says how to stop waiting "
           "for it")
-    check(problems(listed)
+    found = blockers_for(listed)
+    check([blocker.problem for blocker in found]
           == ["waits for #93, which isn't an issue or PR in this repository (listed under "
-              "Depends on)"],
-          "so does a number that isn't an issue or PR in the repository")
+              "Depends on)"]
+          and found[0].fix == "Check the number, or take it out of Depends on.",
+          "so does a number that isn't an issue or PR in the repository, and the fix says to "
+          "check it")
     body = form_body({"Depends on": "#93, not supersonic-lumina/other#94",
                       "Changes": "Like #60, but for PRs.",
                       "How it was checked": DESCRIPTION["How it was checked"]})
