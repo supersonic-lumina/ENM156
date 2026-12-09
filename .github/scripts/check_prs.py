@@ -30,8 +30,9 @@ import re
 import sys
 from dataclasses import dataclass
 
-from descriptions import (HEADING, HTML_COMMENT, PR_MIN_LENGTH, Field, Templates, find_problems,
-                          load_pr_template, load_templates, normalize, update_fence)
+from descriptions import (HEADING, HTML_COMMENT, PR_MIN_LENGTH, PR_TEMPLATE_PATH, TEMPLATE_PATH,
+                          Field, Template, Templates, find_problems, load_pr_template,
+                          load_templates, normalize, update_fence)
 from github_api import REPO, fetch_all, gh, sync_comment
 
 TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as in CONTRIBUTING.md
@@ -70,7 +71,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
       baseRef {  # the newest PR from the branch this PR is into, open, merged or closed
         associatedPullRequests(last: 1) { nodes { number } }  # oldest first: orderBy is ignored
       }
-      baseRepository { nameWithOwner defaultBranchRef { name } }
+      baseRepository { nameWithOwner url defaultBranchRef { name } }
       closingIssuesReferences(first: 50) {
         nodes {
           number state issueType { name } body labels(first: 20) { nodes { name } }
@@ -109,14 +110,15 @@ def review(pr: dict, templates: Templates, pr_template: tuple[Field, ...],
             "Add `Closes #N` to the description, where #N is the issue this PR resolves. "
             "If there's no issue for it yet, create one."))
     linked = {issue["number"] for issue in issues}
+    url = pr["baseRepository"]["url"]
     for issue in issues:
-        blocker = closing_blocker(issue, linked) or issue_blocker(issue, templates)
+        blocker = closing_blocker(issue, linked) or issue_blocker(issue, templates, url)
         if blocker:
             blockers.append(blocker)
     # Closes #N doesn't link a PR into another branch, so its title may name any issue
     closes = [issue["number"] for issue in issues] if into_default else []
     blockers += title_blockers(pr["title"], closes, pr["number"])
-    blocker = description_blocker(pr["body"], pr_template)
+    blocker = description_blocker(pr["body"], pr_template, url)
     if blocker:
         blockers.append(blocker)
     for number, dependency in waits_for(pr, into_default).items():
@@ -165,23 +167,30 @@ def wont_do_label(issue: dict) -> str | None:
     return next((name for name in names if name in WONT_DO), None)
 
 
-def issue_blocker(issue: dict, templates: Templates) -> Blocker | None:
+def issue_blocker(issue: dict, templates: Templates, url: str) -> Blocker | None:
     """What's wrong with an issue the PR closes, if anything. Like the issue check, this
-    doesn't check an issue whose type has no form."""
+    doesn't check an issue whose type has no form. url is the repository's, for links to
+    the forms."""
     number = issue["number"]
     issue_type = (issue["issueType"] or {}).get("name")
     if not issue_type:
-        kinds = sorted(template.issue_type for template in templates.values())
+        forms = sorted(templates.values(), key=lambda form: form.issue_type)
+        kinds = either([f"[{form.issue_type}]({form_url(url, form)})" for form in forms])
         return Blocker(f"closes #{number}, which has no type",
                        f"In the sidebar of #{number}, set Type to the one whose form its "
-                       f"description follows: {either(kinds)}.")
+                       f"description follows: {kinds}.")
     template = templates.get(normalize(issue_type))
     problems = find_problems(template.fields, issue["body"]) if template else []
     if not problems:
         return None
     return Blocker(f"closes #{number}, which fails the issue check: {summarize(problems)}",
                    f"Add what's missing to the description of #{number}, under the headings "
-                   f"of the {template.name} form.")
+                   f"of the [{template.name} form]({form_url(url, template)}).")
+
+
+def form_url(url: str, template: Template) -> str:
+    """Where the issue form's file is in the repository at url."""
+    return f"{url}/blob/HEAD/{TEMPLATE_PATH}/{template.file}"
 
 
 def title_blockers(title: str, closes: list[int], own: int) -> list[Blocker]:
@@ -216,15 +225,18 @@ def title_blockers(title: str, closes: list[int], own: int) -> list[Blocker]:
     return blockers
 
 
-def description_blocker(body: str, pr_template: tuple[Field, ...]) -> Blocker | None:
-    """What's missing from the PR's description, if anything."""
+def description_blocker(body: str, pr_template: tuple[Field, ...], url: str) -> Blocker | None:
+    """What's missing from the PR's description, if anything. url is the repository's, for
+    a link to the PR template."""
     problems = find_problems(pr_template, body)
     if not problems:
         return None
+    # ?plain=1 shows the hints, which are HTML comments
+    link = f"{url}/blob/HEAD/{PR_TEMPLATE_PATH}?plain=1"
     return Blocker(f"description doesn't follow the PR template: {summarize(problems)}",
-                   f"Each section needs a heading with its name, like `### {problems[0][0]}`, "
-                   f"and at least {PR_MIN_LENGTH} characters under it. The hints in the PR "
-                   f"template say what goes in each.")
+                   f"Each of these sections needs a heading with its name, like "
+                   f"`### {problems[0][0]}`, and at least {PR_MIN_LENGTH} characters under it. "
+                   f"The hints in the [PR template]({link}) say what goes in each.")
 
 
 def waits_for(pr: dict, into_default: bool) -> dict[int, Dependency]:

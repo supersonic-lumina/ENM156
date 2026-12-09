@@ -36,6 +36,8 @@ PR_TEMPLATE = (Field("Changes", True, PR_MIN_LENGTH),
 DESCRIPTION = {"Changes": "Checks each PR's description.",
                "How it was checked": "Ran tests/test_check_prs.py."}
 REPOSITORY = "supersonic-lumina/ENM156"
+URL = f"https://github.com/{REPOSITORY}"
+FORMS = f"{URL}/blob/HEAD/.github/ISSUE_TEMPLATE"
 
 failures: list[str] = []
 
@@ -73,7 +75,8 @@ def fake_pr(closes: tuple[dict, ...] | None = None, **fields) -> dict:
     return {"number": 7, "title": title, "body": form_body(DESCRIPTION), "state": "OPEN",
             "isDraft": False, "comments": {"totalCount": 0}, "baseRefName": "main",
             "baseRef": {"associatedPullRequests": {"nodes": []}},
-            "baseRepository": {"nameWithOwner": REPOSITORY, "defaultBranchRef": {"name": "main"}},
+            "baseRepository": {"nameWithOwner": REPOSITORY, "url": URL,
+                               "defaultBranchRef": {"name": "main"}},
             "closingIssuesReferences": {"nodes": issues}, **fields}
 
 
@@ -101,7 +104,7 @@ def test_issue_links() -> None:
     check(problems(fake_pr(closes=(), baseRefName="refactor/90-shared-description-parser")) == [],
           "a PR into another branch isn't asked to close an issue, as `Closes #N` doesn't "
           "link there")
-    develop = {"baseRepository": {"nameWithOwner": REPOSITORY,
+    develop = {"baseRepository": {"nameWithOwner": REPOSITORY, "url": URL,
                                   "defaultBranchRef": {"name": "develop"}}}
     check(len(problems(fake_pr(closes=(), baseRefName="develop", **develop))) == 1
           and problems(fake_pr(closes=(), **develop)) == [],
@@ -112,19 +115,20 @@ def test_closed_issues() -> None:
     blockers = blockers_for(fake_pr(closes=(fake_issue(62, issue_type=None),)))
     check([blocker.problem for blocker in blockers] == ["closes #62, which has no type"]
           and blockers[0].fix == "In the sidebar of #62, set Type to the one whose form its "
-                                 "description follows: Task.",
+                                 f"description follows: [Task]({FORMS}/task.yml).",
           "an issue without a type blocks the PR, and the fix says where to set one")
-    forms = {kind.casefold(): Template(kind, kind, f"{kind}.yml", TASK)
+    forms = {kind.casefold(): Template(kind, kind, f"{kind.casefold()}.yml", TASK)
              for kind in ("Task", "Bug", "Feature")}
     blockers = review(fake_pr(closes=(fake_issue(62, issue_type=None),)), forms, PR_TEMPLATE, {})
-    check(blockers[0].fix.endswith(": Bug, Feature or Task."),
-          "the fix lists the types that have a form")
+    check(blockers[0].fix.endswith(f": [Bug]({FORMS}/bug.yml), [Feature]({FORMS}/feature.yml) "
+                                   f"or [Task]({FORMS}/task.yml)."),
+          "the fix lists the types that have a form, with links to the forms")
 
     short = fake_issue(62, body=form_body(FILLED | {"Context": "Too short"}))
     blockers = blockers_for(fake_pr(closes=(short,)))
     check([blocker.problem for blocker in blockers]
           == ["closes #62, which fails the issue check: Context (9 characters, needs at least 10)"]
-          and "Task form" in blockers[0].fix,
+          and f"under the headings of the [Task form]({FORMS}/task.yml)." in blockers[0].fix,
           "an issue that fails the issue check blocks the PR, with what's wrong and which form "
           "to follow")
     check(problems(fake_pr(closes=(fake_issue(62, body=""),)))
@@ -249,9 +253,12 @@ def test_description() -> None:
     check([blocker.problem for blocker in found]
           == ["description doesn't follow the PR template: Changes (9 characters, needs at least "
               f"{PR_MIN_LENGTH}), How it was checked (missing)"]
-          and "`### Changes`" in found[0].fix,
+          and found[0].fix == "Each of these sections needs a heading with its name, like "
+                              f"`### Changes`, and at least {PR_MIN_LENGTH} characters under it. "
+                              f"The hints in the [PR template]({URL}/blob/HEAD/.github/"
+                              "pull_request_template.md?plain=1) say what goes in each.",
           "a description with a section missing or too short is blocked, and the fix shows the "
-          "heading to use")
+          "heading to use and links the template's source, where the hints show")
     check(problems(fake_pr(body="", baseRefName="refactor/90-shared-description-parser"))
           == ["description doesn't follow the PR template: Changes (missing), How it was checked "
               "(missing)"],
