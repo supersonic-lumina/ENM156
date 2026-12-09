@@ -3,6 +3,8 @@ Checks a PR for what it needs before it can be merged, and fails if something is
 missing. A PR has to:
 - close an issue: `Closes #N` in its description, or an issue linked under Development
 - close only issues that have a type and pass the issue check
+- have the title `type(scope): summary (#N)`, with a type from CONTRIBUTING.md and #N
+  an issue it closes
 
 Only open PRs that are ready for review are checked.
 
@@ -12,17 +14,22 @@ To run it you need the GitHub CLI (gh), logged in.
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
 
 from descriptions import Templates, find_problems, load_templates, normalize
 
+TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as in CONTRIBUTING.md
+TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>\d+)\)")
+
 QUERY = """
 query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       number
+      title
       state
       isDraft
       baseRefName
@@ -54,6 +61,9 @@ def review(pr: dict, templates: Templates) -> list[Blocker]:
         blocker = issue_blocker(issue, templates)
         if blocker:
             blockers.append(blocker)
+    # Closes #N doesn't link a PR into another branch, so its title may name any issue
+    closes = [issue["number"] for issue in issues] if into_default else []
+    blockers += title_blockers(pr["title"], closes)
     return blockers
 
 
@@ -74,6 +84,28 @@ def issue_blocker(issue: dict, templates: Templates) -> Blocker | None:
     return Blocker(f"closes #{number}, which fails the issue check: {details}",
                    f"Add what's missing to the description of #{number}, under the headings "
                    f"of the {template.name} form.")
+
+
+def title_blockers(title: str, closes: list[int]) -> list[Blocker]:
+    """What's wrong with the PR's title. Its #N has to be one of closes, unless that's empty."""
+    match = TITLE.fullmatch(title)
+    if not match:
+        return [Blocker("title isn't `type(scope): summary (#N)`",
+                        f"Change the title to `type(scope): summary (#N)`, like "
+                        f"`feat(train): optional gradient clipping (#16)`. The type is one of: "
+                        f"{', '.join(TYPES)}. The scope is the part of the project it changes, "
+                        f"and #N is the issue it closes.")]
+    blockers = []
+    kind, number = match["type"], int(match["issue"])
+    if kind not in TYPES:
+        blockers.append(Blocker(f"title's type `{kind}` isn't one CONTRIBUTING lists",
+                                f"Change `{kind}` to one of: {', '.join(TYPES)}."))
+    if closes and number not in closes:
+        instead = " or ".join(f"(#{issue})" for issue in closes)
+        blockers.append(Blocker(f"title ends with #{number}, which the PR doesn't close",
+                                f"End the title with {instead} instead, or add "
+                                f"`Closes #{number}` to the description."))
+    return blockers
 
 
 def gh(*args: str) -> str:
