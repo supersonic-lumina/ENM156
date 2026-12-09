@@ -99,7 +99,8 @@ def test_issue_links() -> None:
     check(blockers_for(fake_pr()) == [], "a PR into main that closes an issue passes")
     blockers = blockers_for(fake_pr(closes=()))
     check([blocker.problem for blocker in blockers] == ["closes no issue"]
-          and "`Closes #N`" in blockers[0].fix,
+          and blockers[0].fix == "Add `Closes #N` to the description, where #N is the issue this "
+                                 "PR resolves. If there's no issue for it yet, create one.",
           "a PR into main that closes no issue is blocked, and told to add `Closes #N`")
     check(problems(fake_pr(closes=(), baseRefName="refactor/90-shared-description-parser")) == [],
           "a PR into another branch isn't asked to close an issue, as `Closes #N` doesn't "
@@ -159,6 +160,9 @@ def test_issue_state() -> None:
     check(found[0].fix == "Remove the wontfix label from #62 if it should be done after all. "
                           + link_instead,
           "the fix for a wontfix issue says which label to remove")
+    found = blockers_for(fake_pr(closes=(fake_issue(62, labels=("duplicate",)),)))
+    check(found[0].fix.startswith("Remove the duplicate label from #62 "),
+          "and so does the one for a duplicate")
     check(all(problems(fake_pr(closes=(fake_issue(62, labels=("bug", label)),)))
               == [f"closes #62, which is labeled {label}"]
               for label in ("wontfix", "duplicate", "invalid"))
@@ -208,6 +212,9 @@ def test_title() -> None:
           and problems(fake_pr(title="Ci(PRs): check each PR (#5)"))
           == ["title's type `Ci` isn't one CONTRIBUTING lists"],
           "a type CONTRIBUTING doesn't list is blocked, and so is a listed one in capitals")
+    check(blockers_for(fake_pr(title="style(PRs): check each PR (#5)"))[0].fix
+          == f"Change `style` to one of: {', '.join(TYPES)}.",
+          "the fix names the types it may be")
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
     listed = re.findall(r"^\| \*\*(\w+)\*\* \|", contributing, re.MULTILINE)
     check(set(listed) == set(TYPES),
@@ -216,9 +223,10 @@ def test_title() -> None:
     blockers = blockers_for(fake_pr(title="ci(PRs): check each PR (#6)"))
     check([blocker.problem for blocker in blockers]
           == ["title ends with #6, which the PR doesn't close"]
-          and "(#5)" in blockers[0].fix,
+          and blockers[0].fix == "End the title with (#5) instead, or add `Closes #6` to the "
+                                 "description.",
           "a title that ends with an issue the PR doesn't close is blocked, and the fix names "
-          "the one it does")
+          "the one it does, or says to close the one it names")
     check(problems(fake_pr(closes=(fake_issue(5), fake_issue(62)))) == []
           and problems(fake_pr(closes=(fake_issue(5), fake_issue(62)),
                                title="ci(PRs): check each PR (#62)")) == [],
@@ -259,6 +267,11 @@ def test_description() -> None:
                               "pull_request_template.md?plain=1) say what goes in each.",
           "a description with a section missing or too short is blocked, and the fix shows the "
           "heading to use and links the template's source, where the hints show")
+    found = blockers_for(fake_pr(body=form_body({"Changes": DESCRIPTION["Changes"]})))
+    check([blocker.problem for blocker in found]
+          == ["description doesn't follow the PR template: How it was checked (missing)"]
+          and "like `### How it was checked`," in found[0].fix,
+          "the heading in the fix is that of the first section with a problem")
     check(problems(fake_pr(body="", baseRefName="refactor/90-shared-description-parser"))
           == ["description doesn't follow the PR template: Changes (missing), How it was checked "
               "(missing)"],
