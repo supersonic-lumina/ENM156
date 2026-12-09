@@ -35,9 +35,11 @@ def find_comment(number: int, count: int, marker: str) -> dict | None:
 
 def sync_comment(number: int, count: int, marker: str, wanted: str | None,
                  dry_run: bool) -> str | None:
-    """Post, update or delete the comment find_comment finds so it says `wanted`, or is
-    gone if that's None, and say which. `wanted` has to start with `marker` too, or the
-    comment isn't found the next time."""
+    """Make the comment that starts with `marker` on issue or PR `number` say `wanted`: post
+    it, update it, or delete it if `wanted` is None. `count` is as for find_comment.
+    Returns what was done, like "post comment", or None if nothing had to change. With
+    `dry_run`, nothing is changed, but what would be done is still returned. `wanted` has
+    to start with `marker`, or the comment isn't found the next time."""
     existing = find_comment(number, count, marker)
     if existing is None:
         if wanted is None:
