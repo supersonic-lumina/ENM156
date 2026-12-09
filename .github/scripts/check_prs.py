@@ -63,10 +63,8 @@ query($owner: String!, $repo: String!, $number: Int!) {
       isDraft
       comments { totalCount }
       baseRefName
-      baseRef {  # the latest PR from the branch this PR is into, open, merged or closed
-        associatedPullRequests(first: 1, orderBy: {field: CREATED_AT, direction: DESC}) {
-          nodes { number }
-        }
+      baseRef {  # the newest PR from the branch this PR is into, open, merged or closed
+        associatedPullRequests(last: 1) { nodes { number } }  # oldest first: orderBy is ignored
       }
       baseRepository { nameWithOwner defaultBranchRef { name } }
       closingIssuesReferences(first: 50) {
