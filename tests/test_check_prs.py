@@ -56,7 +56,8 @@ def fake_issue(number: int = 5, issue_type: str | None = "Task",
     arguments say otherwise. GitHub gives null for no type."""
     return {"number": number, "state": state, "issueType": issue_type and {"name": issue_type},
             "body": body, "labels": {"nodes": [{"name": name} for name in labels]},
-            "blockedBy": {"nodes": [{"number": other} for other in blocked_by]},
+            "blockedBy": {"nodes": [{"number": other, "repository": {"nameWithOwner": REPOSITORY}}
+                                    for other in blocked_by]},
             "subIssues": {"nodes": list(sub_issues)}}
 
 
@@ -437,6 +438,11 @@ def test_dependencies() -> None:
               "waits for #63, which is still open (it blocks #87, which this PR closes)",
               "waits for #65, which is still open (it blocks #88, which this PR closes)"],
           "every issue that blocks one the PR closes is waited for, once each")
+    elsewhere = fake_issue(87)
+    elsewhere["blockedBy"]["nodes"].append(
+        {"number": 62, "repository": {"nameWithOwner": "supersonic-lumina/other"}})
+    check(problems(fake_pr(closes=(elsewhere,)), {62: "open"}) == [],
+          "an issue from another repository in Blocked by isn't taken for this repository's #62")
 
     check(DEPENDS_ON in [field.label for field in load_pr_template()],
           f"the real PR template has the {DEPENDS_ON} section this reads")

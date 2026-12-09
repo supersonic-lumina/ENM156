@@ -75,7 +75,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
       closingIssuesReferences(first: 50) {
         nodes {
           number state issueType { name } body labels(first: 20) { nodes { name } }
-          blockedBy(first: 50) { nodes { number } }
+          blockedBy(first: 50) { nodes { number repository { nameWithOwner } } }
           subIssues(first: 50) { nodes { number state labels(first: 20) { nodes { name } } } }
         }
       }
@@ -251,8 +251,8 @@ def waits_for(pr: dict, into_default: bool) -> dict[int, Dependency]:
     # Into the default branch, `Closes #5` links issue #5, which is left out below, and a PR
     # after a keyword is still one to wait for: keywords only close issues. Into another
     # branch it links nothing yet, so #5 is an issue this PR closes later, not a dependency.
-    listed = listed_dependencies(pr["body"], pr["baseRepository"]["nameWithOwner"],
-                                 after_keywords=into_default)
+    repo = pr["baseRepository"]["nameWithOwner"]
+    listed = listed_dependencies(pr["body"], repo, after_keywords=into_default)
     for number in listed:
         if number != pr["number"]:
             dependencies.setdefault(number, Dependency(
@@ -260,7 +260,10 @@ def waits_for(pr: dict, into_default: bool) -> dict[int, Dependency]:
     issues = pr["closingIssuesReferences"]["nodes"]
     for issue in issues:
         blocked = issue["number"]
+        # Like under Depends on, only this repository's issues count: states has no others
         for blocking in issue["blockedBy"]["nodes"]:
+            if blocking["repository"]["nameWithOwner"] != repo:
+                continue
             dependencies.setdefault(blocking["number"], Dependency(
                 f"it blocks #{blocked}, which this PR closes",
                 f"remove it from Blocked by, under Relationships in the sidebar of #{blocked}"))
