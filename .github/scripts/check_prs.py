@@ -34,7 +34,8 @@ from descriptions import (HEADING, HTML_COMMENT, PR_MIN_LENGTH, Field, Templates
 from github_api import REPO, fetch_all, gh, sync_comment
 
 TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as in CONTRIBUTING.md
-TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>\d+)\)")
+# [0-9], not \d: \d also matches other digits, like ５, which GitHub doesn't take as a number
+TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>[0-9]+)\)")
 DEPENDS_ON = "Depends on"  # the PR template's section for what has to be finished first
 # A line that lists dependencies: "Depends on #93", "**Depends on:** #93" or a heading
 DEPENDS_LINE = re.compile(rf" {{0,3}}(?:[-*+] +)?(?:#{{1,6}} +)?(?:\*\*|__)?{DEPENDS_ON}\b.*",
@@ -173,7 +174,7 @@ def issue_blocker(issue: dict, templates: Templates) -> Blocker | None:
 def title_blockers(title: str, closes: list[int]) -> list[Blocker]:
     """What's wrong with the PR's title. Its #N has to be one of closes, unless that's empty."""
     match = TITLE.fullmatch(title)
-    if not match:
+    if not match or match["scope"].isspace() or match["summary"].isspace():
         return [Blocker("title isn't `type(scope): summary (#N)`",
                         f"Change the title to `type(scope): summary (#N)`, like "
                         f"`feat(train): add optional gradient clipping (#16)`. The type is one of: "
@@ -253,8 +254,8 @@ def references(text: str, repo: str) -> list[int]:
     links them: #N, owner/name#N, or a link to the issue or PR. One in a code span, or
     right after a closing keyword like `Closes`, doesn't count."""
     own = re.escape(repo)
-    reference = re.compile(rf"(?<![\w&/])#(\d+)(?!\w)|{own}#(\d+)(?!\w)"
-                           rf"|github\.com/{own}/(?:issues|pull)/(\d+)(?!\d)", re.IGNORECASE)
+    reference = re.compile(rf"(?<![\w&/])#([0-9]+)(?!\w)|{own}#([0-9]+)(?!\w)"
+                           rf"|github\.com/{own}/(?:issues|pull)/([0-9]+)(?!\d)", re.IGNORECASE)
     text = CODE_SPAN.sub("", text)
     return [int(next(group for group in match.groups() if group))
             for match in reference.finditer(text) if not CLOSES.search(text, 0, match.start())]

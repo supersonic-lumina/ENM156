@@ -159,6 +159,9 @@ def test_title() -> None:
               "ci(PRs): check each PR", "ci(PRs): check each PR (#5), WIP")
     check(all(problems(fake_pr(title=title)) == [wrong_format] for title in titles),
           "a title without a type, scope, summary or (#N) at the end is blocked")
+    odd = ("ci( ): check each PR (#5)", "ci(PRs):    (#5)", "ci(PRs): check each PR (#５)")
+    check(all(problems(fake_pr(title=title)) == [wrong_format] for title in odd),
+          "so is one with a blank scope or summary, or #N in other digits than 0-9")
     fix = blockers_for(fake_pr(title=titles[0]))[0].fix
     check(all(kind in fix for kind in TYPES), "the fix for the format lists the types")
 
@@ -251,12 +254,14 @@ def test_dependencies() -> None:
           "a link to an issue or PR of this repository counts, and so does owner/repo#N, but "
           "not another repository's")
     not_listed = ("`#93` in code, https://example.com/docs/#94, #95a and a &#8594; b\n"
-                  "<!-- not #96 -->\n```\n#97\n```")
+                  "<!-- not #96 -->\n```\n#97\n```\n#９８, supersonic-lumina/ENM156#９９ and "
+                  "https://github.com/supersonic-lumina/ENM156/pull/１００")
     check(problems(fake_pr(body=form_body(DESCRIPTION | {"Depends on": not_listed})),
-                   {93: "open", 94: "open", 95: "open", 96: "open", 97: "open", 8594: "open"})
+                   {93: "open", 94: "open", 95: "open", 96: "open", 97: "open", 98: "open",
+                    99: "open", 100: "open", 8594: "open"})
           == [],
-          "#N in code, a comment, a link's anchor, an HTML entity or before a letter doesn't "
-          "count")
+          "#N in code, a comment, a link's anchor, an HTML entity, before a letter or in other "
+          "digits than 0-9 doesn't count")
     itself = form_body(DESCRIPTION
                        | {"Depends on": "#93 goes in before this PR (#7).\n\nCloses #5"})
     check(problems(fake_pr(closes=(), body=itself, **stacked_on(93)),
