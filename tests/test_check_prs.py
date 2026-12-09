@@ -247,18 +247,32 @@ def test_dependencies() -> None:
     listed_body = form_body(DESCRIPTION | {"Depends on": "#93"})
     check(all(problems(fake_pr(body=listed_body + after), {4: "open", 93: "open"})
               == ["waits for #93, which is still open (listed under Depends on)"]
-              for after in ("\n### Related\n\nThe same for issues: #4\n", "\n---\nPart of #4.\n")),
-          "Depends on ends at the next heading or --- line, so text after it doesn't count")
-    lines = ("Depends on #93;", "**Depends on:** #93", "### Depends on: #93", "- Depends on #93")
+              for after in ("\n### Related\n\nThe same for issues: #4\n", "\n## Related\n\n#4\n",
+                            "\n\n---\nPart of #4.\n", "\n\n***\n#4\n", "\n\n___\n#4\n")),
+          "Depends on ends at the next heading at its level or above, or a ---, *** or ___ line, "
+          "so text after it doesn't count")
+    nested = form_body(DESCRIPTION | {"Depends on": "#### Merge first\n\n- #93"})
+    check(problems(fake_pr(body=nested + "\n### Notes\n\nAlso #4\n"), {4: "open", 93: "open"})
+          == ["waits for #93, which is still open (listed under Depends on)"],
+          "a deeper heading inside Depends on doesn't end it")
+    plain = f"Depends on #93.\n#60 is only related.\n\n{form_body(DESCRIPTION)}"
+    check(problems(fake_pr(body=plain), {60: "open", 93: "open"})
+          == ["waits for #93, which is still open (listed under Depends on)"],
+          "a Depends on line that isn't a heading counts only its own line")
+    lines = ("Depends on #93;", "**Depends on:** #93", "### Depends On: #93", "- Depends on #93",
+             "- [ ] Depends on #93", "1. Depends on #93", "   depends on #93")
     check(all(problems(fake_pr(body=f"{line}\n\n{form_body(DESCRIPTION)}"), {93: "open"})
               == ["waits for #93, which is still open (listed under Depends on)"]
               for line in lines),
-          "a line that starts with Depends on counts too, also in bold or as a heading")
-    links = ("https://github.com/supersonic-lumina/ENM156/pull/93, Supersonic-Lumina/ENM156#94, "
+          "a line that starts with Depends on counts too, in any case, in bold, as a heading or "
+          "as an item of a list or task list")
+    links = ("https://github.com/supersonic-lumina/ENM156/pull/93, "
+             "https://github.com/supersonic-lumina/ENM156/issues/92, Supersonic-Lumina/ENM156#94, "
              "not https://github.com/other/repo/pull/95 or other/repo#96")
     check(problems(fake_pr(body=form_body(DESCRIPTION | {"Depends on": links})),
-                   {93: "open", 94: "open", 95: "open", 96: "open"})
+                   {92: "open", 93: "open", 94: "open", 95: "open", 96: "open"})
           == ["waits for #93, which is still open (listed under Depends on)",
+              "waits for #92, which is still open (listed under Depends on)",
               "waits for #94, which is still open (listed under Depends on)"],
           "a link to an issue or PR of this repository counts, and so does owner/repo#N, but "
           "not another repository's")

@@ -37,9 +37,10 @@ TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as
 # [0-9], not \d: \d also matches other digits, like ５, which GitHub doesn't take as a number
 TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>[0-9]+)\)")
 DEPENDS_ON = "Depends on"  # the PR template's section for what has to be finished first
-# A line that lists dependencies: "Depends on #93", "**Depends on:** #93" or a heading
-DEPENDS_LINE = re.compile(rf" {{0,3}}(?:[-*+] +)?(?:#{{1,6}} +)?(?:\*\*|__)?{DEPENDS_ON}\b.*",
-                          re.IGNORECASE)
+# A line that lists dependencies: "Depends on #93", "- [ ] Depends on #93", "**Depends on:**
+# #93" or a heading
+DEPENDS_LINE = re.compile(rf" {{0,3}}(?:(?:[-*+]|[0-9]{{1,9}}[.)]) +(?:\[[ xX]\] +)?)?"
+                          rf"(?:#{{1,6}} +)?(?:\*\*|__)?{DEPENDS_ON}\b.*", re.IGNORECASE)
 THEMATIC_BREAK = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")  # ---, *** or ___
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")  # `code`, ``code``: as many ` each side
 # GitHub's closing keywords, right before a reference, like "Closes #5"
@@ -234,11 +235,12 @@ def waits_for(pr: dict, into_default: bool) -> dict[int, Dependency]:
 
 def listed_dependencies(body: str, repo: str, after_keywords: bool) -> list[int]:
     """The issues and PRs a description lists as ones to wait for, in order: those under its
-    Depends on heading, up to the next heading or --- line, and those on any line that
+    Depends on heading, up to the next heading at its level or above or a --- line, and
+    those on any line that
     starts with "Depends on". Code blocks and HTML comments don't count. after_keywords:
     whether one right after a closing keyword like `Closes` counts."""
     numbers: dict[int, None] = {}  # a dict keeps the order and drops repeats
-    in_section = False
+    level = 0  # of the Depends on heading whose section this line is in, or 0
     fence = ""
     for line in HTML_COMMENT.sub("", body).splitlines():
         in_code = bool(fence)
@@ -246,9 +248,15 @@ def listed_dependencies(body: str, repo: str, after_keywords: bool) -> list[int]
         if in_code or fence:
             continue
         listed = DEPENDS_LINE.fullmatch(line)
-        if HEADING.fullmatch(line) or THEMATIC_BREAK.fullmatch(line):
-            in_section = bool(listed)  # its own heading starts the section, any other ends it
-        if in_section or listed:
+        if THEMATIC_BREAK.fullmatch(line):
+            level = 0
+        elif HEADING.fullmatch(line):
+            depth = len(line.lstrip(" ")) - len(line.lstrip(" ").lstrip("#"))
+            if listed:
+                level = depth  # its own heading starts the section
+            elif depth <= level:  # a deeper heading, like #### under ###, doesn't end it
+                level = 0
+        if level or listed:
             numbers |= dict.fromkeys(references(line, repo, after_keywords))
     return list(numbers)
 
