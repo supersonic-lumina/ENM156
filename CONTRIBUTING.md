@@ -106,7 +106,7 @@ The type is one of the [branch types](#branch-types), and the scope is the part 
 
 ### PR check
 
-An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when a PR is opened, edited, pushed to or marked ready, and the PR can't be merged until it passes. Drafts aren't checked. It blocks a PR that:
+An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when a PR is opened, reopened or marked ready, and when its title, description, base branch or commits change. The PR can't be merged until it passes. Drafts aren't checked. It blocks a PR that:
 
 - closes no issue
 - closes an issue that's already closed, is labeled `wontfix`, `duplicate` or `invalid`, has open sub-issues the PR doesn't close too, has no type, or fails the [issue check](#issues)
@@ -114,7 +114,7 @@ An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when 
 - is missing a required section of the template, or has one that's too short
 - is ready for review while a PR or issue it depends on isn't finished: one listed under Depends on, the PR whose branch it's into, or an issue that blocks one it closes
 
-A blocked PR gets a comment that lists what blocks it and how to fix each. The comment is kept up to date and goes away once nothing blocks the PR. Fixing something outside the PR, like an issue it closes, doesn't start the check again, so re-run it from the PR's Checks tab.
+A blocked PR gets a comment that lists what blocks it and how to fix each. The comment is kept up to date and goes away once nothing blocks the PR. Other changes, like fixing an issue the PR closes, linking one under Development or merging a PR it waits for, don't start the check again, so re-run it from the PR's Checks tab.
 
 ### Definition of done
 

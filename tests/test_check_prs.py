@@ -335,8 +335,9 @@ def test_comment() -> None:
           and "\n- **Closes no issue.** Add `Closes #N` to the description.\n" in text
           and "\n- **Title isn't `type(scope): summary (#N)`.** Change the title.\n" in text,
           "the comment lists each blocker with its fix")
-    check("re-run it from the Checks tab" in text,
-          "it says how to re-run the check after fixing something outside the PR")
+    check("runs again when the PR's title, description, base branch or commits change" in text
+          and "re-run it from the Checks tab" in text,
+          "it says what starts the check again, and to re-run it after any other change")
 
 
 def test_check_pr() -> None:
