@@ -327,10 +327,11 @@ def comment_text(blockers: list[Blocker]) -> str:
     return (f"{MARKER}\n"
             f"This PR isn't ready to be merged:\n\n"
             f"{items}\n\n"
-            f"This comment is kept up to date and goes away once nothing blocks the PR. The "
-            f"check runs again when the PR's title, description, base branch or commits change. "
-            f"After any other change, like fixing an issue it closes, linking one under "
-            f"Development or merging a PR it waits for, re-run it from the Checks tab.")
+            f"The check updates this comment each time it runs, and deletes it once nothing "
+            f"blocks the PR. It runs by itself when the PR's title, description, base branch or "
+            f"commits change. After any other fix, like editing an issue the PR closes, linking "
+            f"one under Development or merging a PR it waits for, re-run it from the Checks tab. "
+            f"If you can't, turn the PR into a draft and back.")
 
 
 def fetch_pr(number: int) -> dict:

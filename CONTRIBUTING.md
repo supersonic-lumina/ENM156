@@ -114,7 +114,7 @@ An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when 
 - is missing a required section of the template, or has one that's too short
 - is ready for review while a PR or issue it depends on isn't finished: one listed under Depends on, the PR whose branch it's into, or one listed as Blocked by under Relationships in the sidebar of an issue it closes. A PR is finished once it's merged, and an issue once it's closed as completed
 
-A blocked PR gets a comment that lists what blocks it and how to fix each. The comment is kept up to date and goes away once nothing blocks the PR. Other changes, like fixing an issue the PR closes, linking one under Development or merging a PR it waits for, don't start the check again, so re-run it from the PR's Checks tab.
+A blocked PR gets a comment that lists what blocks it and how to fix each. The check updates the comment each time it runs, and deletes it once nothing blocks the PR. Other changes, like editing an issue the PR closes, linking one under Development or merging a PR it waits for, don't start the check, so re-run it from the PR's Checks tab. If you can't, turn the PR into a draft and back.
 
 ### Definition of done
 
