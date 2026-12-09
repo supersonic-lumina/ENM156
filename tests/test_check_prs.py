@@ -1,6 +1,6 @@
 """
 Checks .github/scripts/check_prs.py: what blocks a PR from being merged, the comment
-that says so, and which PRs it skips.
+that says so, which PRs it skips, and that a blocked PR fails the run.
 
 - Each PR into main has to have a linked issue
 - Each issue it closes has to be open, not labeled wontfix, duplicate or invalid, and
@@ -24,7 +24,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
 from check_prs import (DEPENDS_ON, MARKER, TYPES, Blocker, check_pr, comment_text,  # noqa: E402
-                       fetch_states, review, state_of)
+                       fetch_pr, fetch_states, review, state_of)
+from check_prs import main as check_prs_main  # noqa: E402
 from descriptions import PR_MIN_LENGTH, ROOT, Field, Template, load_pr_template  # noqa: E402
 # tests/ is on the path: this file's folder
 from fake_issues import FILLED, TASK, form_body  # noqa: E402
@@ -55,6 +56,12 @@ def fake_issue(number: int = 5, issue_type: str | None = "Task",
             "body": body, "labels": {"nodes": [{"name": name} for name in labels]},
             "blockedBy": {"nodes": [{"number": other} for other in blocked_by]},
             "subIssues": {"nodes": list(sub_issues)}}
+
+
+def fake_sub_issue(number: int, state: str = "OPEN", labels: tuple[str, ...] = ()) -> dict:
+    """A sub-issue of an issue a PR closes, with the fields fetch_pr asks for."""
+    return {"number": number, "state": state,
+            "labels": {"nodes": [{"name": name} for name in labels]}}
 
 
 def fake_pr(closes: tuple[dict, ...] | None = None, **fields) -> dict:
@@ -141,14 +148,15 @@ def test_issue_state() -> None:
           and problems(fake_pr(closes=(fake_issue(62, labels=("bug", "question")),))) == [],
           "so does one labeled wontfix, duplicate or invalid, but other labels are fine")
 
-    parent = fake_issue(52, sub_issues=(fake_issue(96), fake_issue(97)))
+    parent = fake_issue(52, sub_issues=(fake_sub_issue(96), fake_sub_issue(97)))
     found = blockers_for(fake_pr(closes=(parent,)))
     check([blocker.problem for blocker in found]
           == ["closes #52, which still has open sub-issues: #96, #97"]
           and "instead of #52" in found[0].fix,
           "an issue with open sub-issues blocks the PR")
-    finished = fake_issue(52, sub_issues=(fake_issue(96, state="CLOSED"),
-                                          fake_issue(97, labels=("wontfix",)), fake_issue(98)))
+    finished = fake_issue(52, sub_issues=(fake_sub_issue(96, state="CLOSED"),
+                                          fake_sub_issue(97, labels=("wontfix",)),
+                                          fake_sub_issue(98)))
     check(problems(fake_pr(closes=(finished, fake_issue(98)))) == [],
           "sub-issues that are closed, labeled wontfix or closed by the PR too don't count")
 
@@ -280,6 +288,9 @@ def test_dependencies() -> None:
     from_main = {"baseRef": {"associatedPullRequests": {"nodes": [{"number": 93}]}}}
     check(problems(fake_pr(**from_main), {93: "open"}) == [],
           "a PR into main doesn't wait for an open PR from main")
+    gone = {"baseRefName": "refactor/90-shared-description-parser", "baseRef": None}
+    check(problems(fake_pr(**gone)) == [],
+          "a PR into a branch that no longer exists doesn't wait for a PR from it")
     listed_too = fake_pr(body=form_body(DESCRIPTION | {"Depends on": "Stacked on #93"}),
                          **stacked_on(93))
     check(problems(listed_too, {93: "open"})
@@ -389,6 +400,55 @@ def test_check_pr() -> None:
     check(run(fake_pr(closes=(), state="MERGED"), current) == (False, "#7 skipped: merged\n")
           and run(fake_pr(closes=(), state="CLOSED"), current) == (False, "#7 skipped: closed\n"),
           "merged and closed PRs aren't checked, and keep their comment")
+    calls = []
+    for state in ("MERGED", "CLOSED"):
+        with (mock.patch("github_api.find_comment", return_value={"id": 1, "body": current}),
+              mock.patch("github_api.gh") as gh, contextlib.redirect_stdout(io.StringIO())):
+            check_pr(fake_pr(closes=(), state=state), TEMPLATES, PR_TEMPLATE, {}, dry_run=False)
+        calls += gh.call_args_list
+    check(calls == [], "also without --dry-run, nothing on them is changed")
+
+
+def test_fetch_pr() -> None:
+    answer = json.dumps({"data": {"repository": {"pullRequest": {"number": 94}}}})
+    with mock.patch("check_prs.gh", return_value=answer) as gh:
+        pr = fetch_pr(94)
+    check(pr == {"number": 94} and gh.call_args.args[:2] == ("api", "graphql")
+          and gh.call_args.args[-6:] == ("-F", "owner={owner}", "-F", "repo={repo}",
+                                         "-F", "number=94"),
+          "the PR is fetched by number, with -F so gh fills in the repository and sends a number")
+
+
+def test_main() -> None:
+    def run(*args: str, blocked: tuple[int, ...] = ()) -> tuple[int | str | None, list]:
+        """main() with these arguments, if the open PRs are #88 and #94 and the ones in
+        blocked are blocked: its exit status, and each PR it checked with its dry_run."""
+        checked = []
+
+        def check_one(pr: dict, templates, pr_template, states, dry_run: bool) -> bool:
+            checked.append((pr["number"], dry_run))
+            return pr["number"] in blocked
+
+        with (mock.patch.object(sys, "argv", ["check_prs.py", *args]),
+              mock.patch("check_prs.load_templates", return_value=TEMPLATES),
+              mock.patch("check_prs.load_pr_template", return_value=PR_TEMPLATE),
+              mock.patch("check_prs.fetch_states", return_value={}),
+              mock.patch("check_prs.fetch_open_prs", return_value=[88, 94]),
+              mock.patch("check_prs.fetch_pr", side_effect=lambda number: {"number": number}),
+              mock.patch("check_prs.check_pr", side_effect=check_one),
+              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
+            try:
+                check_prs_main()
+                status = None
+            except SystemExit as stop:
+                status = stop.code
+        return status, checked
+
+    check(run("94") == (0, [(94, False)]) and run("94", blocked=(94,)) == (1, [(94, False)]),
+          "the run fails if the PR is blocked, so its check fails too")
+    check(run("--all", "--dry-run", blocked=(88,)) == (1, [(88, True), (94, True)]),
+          "--all checks every open PR, and fails if one is blocked; --dry-run is passed on")
+    check(run()[0] == 2 and run("94", "--all")[0] == 2, "it needs either PR numbers or --all")
 
 
 def main() -> None:
@@ -401,6 +461,8 @@ def main() -> None:
     test_state_of()
     test_comment()
     test_check_pr()
+    test_fetch_pr()
+    test_main()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
 
