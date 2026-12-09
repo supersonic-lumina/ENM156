@@ -276,6 +276,16 @@ def test_dependencies() -> None:
     check(problems(fake_pr(closes=(), body=itself, **stacked_on(93)),
                    {5: "open", 7: "open", 93: "done"}) == [],
           "the PR doesn't wait for itself, or for an issue after a closing keyword like Closes")
+    fixed_by = form_body(DESCRIPTION | {"Depends on": "Fix #93 has to be merged first. Closes #5"})
+    check(problems(fake_pr(body=fixed_by), {5: "open", 93: "open"})
+          == ["waits for #93, which is still open (listed under Depends on)"],
+          "into main, a PR after a closing keyword is still waited for, as keywords only close "
+          "issues, and the issue it links isn't")
+    keywords = form_body(DESCRIPTION | {"Depends on": "Fixes #5, resolves #6 and Closes: #8"})
+    check(problems(fake_pr(closes=(), body=keywords, **stacked_on(93)),
+                   {5: "open", 6: "open", 8: "open", 93: "done"}) == [],
+          "into another branch, the issues after Fixes, Resolves or Closes: are ones it closes "
+          "later")
 
     check(problems(fake_pr(**stacked_on(93)), {93: "open"})
           == ["waits for #93, which is still open (this PR is into its branch)"],

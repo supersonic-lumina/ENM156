@@ -42,7 +42,7 @@ DEPENDS_LINE = re.compile(rf" {{0,3}}(?:[-*+] +)?(?:#{{1,6}} +)?(?:\*\*|__)?{DEP
                           re.IGNORECASE)
 THEMATIC_BREAK = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")  # ---, *** or ___
 CODE_SPAN = re.compile(r"`[^`\n]*`")
-# GitHub's closing keywords, right before a reference: "Closes #5" closes #5, it doesn't wait for it
+# GitHub's closing keywords, right before a reference, like "Closes #5"
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s*$", re.IGNORECASE)
 WONT_DO = ("wontfix", "duplicate", "invalid")  # labels of an issue that won't be worked on
 MARKER = "<!-- check_prs.py -->"  # starts this script's comments, so it can find them again
@@ -213,7 +213,12 @@ def waits_for(pr: dict, into_default: bool) -> dict[int, Dependency]:
         for base in pr["baseRef"]["associatedPullRequests"]["nodes"]:
             dependencies.setdefault(base["number"], Dependency(
                 "this PR is into its branch", "change this PR's base branch"))
-    for number in listed_dependencies(pr["body"], pr["baseRepository"]["nameWithOwner"]):
+    # Into the default branch, `Closes #5` links issue #5, which is left out below, and a PR
+    # after a keyword is still one to wait for: keywords only close issues. Into another
+    # branch it links nothing yet, so #5 is an issue this PR closes later, not a dependency.
+    listed = listed_dependencies(pr["body"], pr["baseRepository"]["nameWithOwner"],
+                                 after_keywords=into_default)
+    for number in listed:
         if number != pr["number"]:
             dependencies.setdefault(number, Dependency(
                 "listed under Depends on", "take it out of Depends on"))
@@ -229,10 +234,11 @@ def waits_for(pr: dict, into_default: bool) -> dict[int, Dependency]:
     return dependencies
 
 
-def listed_dependencies(body: str, repo: str) -> list[int]:
+def listed_dependencies(body: str, repo: str, after_keywords: bool) -> list[int]:
     """The issues and PRs a description lists as ones to wait for, in order: those under its
     Depends on heading, up to the next heading or --- line, and those on any line that
-    starts with "Depends on". Code blocks and HTML comments don't count."""
+    starts with "Depends on". Code blocks and HTML comments don't count. after_keywords:
+    whether one right after a closing keyword like `Closes` counts."""
     numbers: dict[int, None] = {}  # a dict keeps the order and drops repeats
     in_section = False
     fence = ""
@@ -245,20 +251,21 @@ def listed_dependencies(body: str, repo: str) -> list[int]:
         if HEADING.fullmatch(line) or THEMATIC_BREAK.fullmatch(line):
             in_section = bool(listed)  # its own heading starts the section, any other ends it
         if in_section or listed:
-            numbers |= dict.fromkeys(references(line, repo))
+            numbers |= dict.fromkeys(references(line, repo, after_keywords))
     return list(numbers)
 
 
-def references(text: str, repo: str) -> list[int]:
+def references(text: str, repo: str, after_keywords: bool = True) -> list[int]:
     """The issues and PRs of repo ("owner/name") that the text refers to the ways GitHub
-    links them: #N, owner/name#N, or a link to the issue or PR. One in a code span, or
-    right after a closing keyword like `Closes`, doesn't count."""
+    links them: #N, owner/name#N, or a link to the issue or PR. One in a code span doesn't
+    count, and one right after a closing keyword like `Closes` only if after_keywords."""
     own = re.escape(repo)
     reference = re.compile(rf"(?<![\w&/])#([0-9]+)(?!\w)|{own}#([0-9]+)(?!\w)"
                            rf"|github\.com/{own}/(?:issues|pull)/([0-9]+)(?!\d)", re.IGNORECASE)
     text = CODE_SPAN.sub("", text)
     return [int(next(group for group in match.groups() if group))
-            for match in reference.finditer(text) if not CLOSES.search(text, 0, match.start())]
+            for match in reference.finditer(text)
+            if after_keywords or not CLOSES.search(text, 0, match.start())]
 
 
 def dependency_blocker(number: int, dependency: Dependency, state: str) -> Blocker | None:
