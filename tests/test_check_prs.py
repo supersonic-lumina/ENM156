@@ -594,18 +594,21 @@ def test_main() -> None:
 
 
 def main() -> None:
-    test_issue_links()
-    test_closed_issues()
-    test_issue_state()
-    test_title()
-    test_description()
-    test_dependencies()
-    test_state_of()
-    test_comment()
-    test_check_pr()
-    test_fetch_pr()
-    test_fetch_open_prs()
-    test_main()
+    # Each test replaces gh where it needs to. Any other command fails, so a test that
+    # forgets can't reach GitHub as you.
+    with mock.patch("subprocess.run", side_effect=AssertionError("a test ran a command")):
+        test_issue_links()
+        test_closed_issues()
+        test_issue_state()
+        test_title()
+        test_description()
+        test_dependencies()
+        test_state_of()
+        test_comment()
+        test_check_pr()
+        test_fetch_pr()
+        test_fetch_open_prs()
+        test_main()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
 

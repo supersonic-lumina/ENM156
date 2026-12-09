@@ -14,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
 from github_api import fetch_all, find_comment, gh, sync_comment  # noqa: E402
 
+RUN = subprocess.run  # the real one, which main() replaces
 # Prints its arguments like gh prints what it fetched, and fails if the first is "fail"
 FAKE_GH = "import sys; print(' '.join(sys.argv[1:])); sys.exit(sys.argv[1] == 'fail')"
 MARKER = "<!-- a check -->"
@@ -30,11 +31,9 @@ def check(ok: bool, what: str) -> None:
 
 
 def test_gh() -> None:
-    real_run = subprocess.run
-
     def run_fake(command: list[str], **options) -> subprocess.CompletedProcess:
         """Runs FAKE_GH instead of gh, with the same arguments and options."""
-        return real_run([sys.executable, "-c", FAKE_GH, *command[1:]], **options)
+        return RUN([sys.executable, "-c", FAKE_GH, *command[1:]], **options)
 
     with mock.patch("subprocess.run", side_effect=run_fake):
         output = gh("api", "user")
@@ -110,10 +109,13 @@ def test_sync_comment() -> None:
 
 
 def main() -> None:
-    test_gh()
-    test_fetch_all()
-    test_find_comment()
-    test_sync_comment()
+    # Each test replaces gh where it needs to. Any other command fails, so a test that
+    # forgets can't reach GitHub as you.
+    with mock.patch("subprocess.run", side_effect=AssertionError("a test ran a command")):
+        test_gh()
+        test_fetch_all()
+        test_find_comment()
+        test_sync_comment()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
 

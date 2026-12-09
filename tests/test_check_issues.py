@@ -165,11 +165,14 @@ def test_fetch_open_issues() -> None:
 
 
 def main() -> None:
-    test_review()
-    test_check_issue()
-    test_label()
-    test_fetch_issue()
-    test_fetch_open_issues()
+    # Each test replaces gh where it needs to. Any other command fails, so a test that
+    # forgets can't reach GitHub as you.
+    with mock.patch("subprocess.run", side_effect=AssertionError("a test ran a command")):
+        test_review()
+        test_check_issue()
+        test_label()
+        test_fetch_issue()
+        test_fetch_open_issues()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
 
