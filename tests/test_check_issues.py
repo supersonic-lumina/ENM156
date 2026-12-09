@@ -1,7 +1,7 @@
 """
 Checks .github/scripts/check_issues.py: the comment and log line it makes for an
-issue, the calls that add its label and comment, skipping deleted issues, and listing the
-open ones.
+issue, the calls that add or remove its label and comment, skipping closed and deleted
+issues, and listing the open ones.
 
   .venv/bin/python tests/test_check_issues.py
 """
@@ -14,8 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from check_issues import (LABEL, MARKER, check_issue, fetch_issue,  # noqa: E402
-                          fetch_open_issues, review)
+from check_issues import (LABEL, MARKER, check_issue, create_label_if_missing,  # noqa: E402
+                          fetch_issue, fetch_open_issues, review)
 from descriptions import Template  # noqa: E402
 # tests/ is on the path: this file's folder
 from fake_issues import FILLED, TASK, form_body  # noqa: E402
@@ -92,6 +92,41 @@ def test_check_issue() -> None:
           "a dry run says the same, without calling gh")
 
 
+def test_label() -> None:
+    templates = {"task": Template("Task", "Task", "task.yml", TASK)}
+    issue = {"number": 6, "state": "open", "type": {"name": "Task"}, "body": "Too short",
+             "labels": [], "comments": 0, "html_url": "https://github.com/owner/repo/issues/6"}
+
+    def run(issue: dict, labels: str = "") -> tuple[bool, str, mock.Mock]:
+        """What check_issue returns and prints, and the mock of gh for the label, if the
+        repository has these labels."""
+        out = io.StringIO()
+        with (mock.patch("check_issues.gh", return_value=labels) as label_gh,
+              mock.patch("github_api.gh"), contextlib.redirect_stdout(out)):
+            changed = check_issue(issue, templates, dry_run=False)
+        return changed, out.getvalue(), label_gh
+
+    create_label_if_missing.cache_clear()
+    _, _, label_gh = run(issue, labels="bug\nquestion\n")
+    check([call.args[:3] for call in label_gh.call_args_list]
+          == [("api", "--paginate", "repos/{owner}/{repo}/labels"), ("label", "create", LABEL),
+              ("api", "repos/{owner}/{repo}/issues/6/labels", "-f")],
+          "a repository without the label gets it before the first issue does")
+
+    passing = issue | {"body": form_body(FILLED), "labels": [{"name": LABEL}]}
+    changed, line, label_gh = run(passing)
+    check(changed and line == "#6 (Task) ok -> remove label\n"
+          and label_gh.call_args_list
+          == [mock.call("api", "--method", "DELETE",
+                        "repos/{owner}/{repo}/issues/6/labels/bad%20description")],
+          "an issue that passes now loses the label")
+
+    for skipped in (issue | {"state": "closed"}, issue | {"pull_request": {}}):
+        changed, line, label_gh = run(skipped)
+        check(not changed and line == "#6 skipped: not an open issue\n" and not label_gh.called,
+              f"{'a PR' if 'pull_request' in skipped else 'a closed issue'} is left alone")
+
+
 def test_fetch_issue() -> None:
     """gh is replaced by what it gives back: its exit status, the response on stdout and,
     on an error, its message on stderr."""
@@ -132,6 +167,7 @@ def test_fetch_open_issues() -> None:
 def main() -> None:
     test_review()
     test_check_issue()
+    test_label()
     test_fetch_issue()
     test_fetch_open_issues()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
