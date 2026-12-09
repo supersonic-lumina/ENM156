@@ -71,7 +71,7 @@ def test_templates() -> None:
         (folder / "question.yml").write_text(CHORE_FORM.replace("type: Chore\n", ""))
         (folder / "chore.yml").write_text(CHORE_FORM)
         fields = (Field("What", True, 5), Field("Where", True, 1), Field("Notes", False, 1))
-        check(load_templates(folder) == {"chore": Template("Chore", "chore.yml", fields)},
+        check(load_templates(folder) == {"chore": Template("Chore", "Chore", "chore.yml", fields)},
               "forms are read by type, skipping config.yml, forms without a type and markdown")
 
         (folder / "chore_copy.yml").write_text(CHORE_FORM)

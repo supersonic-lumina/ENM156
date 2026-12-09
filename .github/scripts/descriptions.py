@@ -48,6 +48,7 @@ class Field:
 @dataclass(frozen=True, slots=True)
 class Template:
     name: str  # as shown when choosing a template, e.g. "Bug report"
+    issue_type: str  # the type it sets, e.g. "Bug"
     file: str  # e.g. "bug.yml"
     fields: tuple[Field, ...]
 
@@ -81,7 +82,8 @@ def load_templates(folder: Path = TEMPLATE_FOLDER) -> Templates:
             raise ValueError(f"{path.name}: another issue form already sets type {form['type']}")
         fields = tuple(read_field(element) for element in form["body"]
                        if element["type"] != "markdown")
-        templates[issue_type] = Template(name=form["name"], file=path.name, fields=fields)
+        templates[issue_type] = Template(name=form["name"], issue_type=form["type"],
+                                         file=path.name, fields=fields)
     return templates
 
 

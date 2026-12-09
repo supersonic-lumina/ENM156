@@ -30,7 +30,7 @@ from descriptions import PR_MIN_LENGTH, ROOT, Field, Template, load_pr_template 
 # tests/ is on the path: this file's folder
 from fake_issues import FILLED, TASK, form_body  # noqa: E402
 
-TEMPLATES = {"task": Template("Task", "task.yml", TASK)}
+TEMPLATES = {"task": Template("Task", "Task", "task.yml", TASK)}
 PR_TEMPLATE = (Field("Changes", True, PR_MIN_LENGTH),
                Field("How it was checked", True, PR_MIN_LENGTH), Field("Depends on", False, 1))
 DESCRIPTION = {"Changes": "Checks each PR's description.",
@@ -111,8 +111,14 @@ def test_issue_links() -> None:
 def test_closed_issues() -> None:
     blockers = blockers_for(fake_pr(closes=(fake_issue(62, issue_type=None),)))
     check([blocker.problem for blocker in blockers] == ["closes #62, which has no type"]
-          and "sidebar" in blockers[0].fix,
+          and blockers[0].fix == "In the sidebar of #62, set Type to the one whose form its "
+                                 "description follows: Task.",
           "an issue without a type blocks the PR, and the fix says where to set one")
+    forms = {kind.casefold(): Template(kind, kind, f"{kind}.yml", TASK)
+             for kind in ("Task", "Bug", "Feature")}
+    blockers = review(fake_pr(closes=(fake_issue(62, issue_type=None),)), forms, PR_TEMPLATE, {})
+    check(blockers[0].fix.endswith(": Bug, Feature or Task."),
+          "the fix lists the types that have a form")
 
     short = fake_issue(62, body=form_body(FILLED | {"Context": "Too short"}))
     blockers = blockers_for(fake_pr(closes=(short,)))
@@ -159,8 +165,11 @@ def test_issue_state() -> None:
     found = blockers_for(fake_pr(closes=(parent,)))
     check([blocker.problem for blocker in found]
           == ["closes #52, which still has open sub-issues: #96, #97"]
-          and "instead of #52" in found[0].fix,
-          "an issue with open sub-issues blocks the PR")
+          and found[0].fix == "Close the sub-issues that are done, and add `Closes #N` to the "
+                              "description for each one this PR resolves too. "
+                              + link_instead.replace("62", "52"),
+          "an issue with open sub-issues blocks the PR, and the fix says to close them, close "
+          "them in this PR too, or close another issue instead")
     finished = fake_issue(52, sub_issues=(fake_sub_issue(96, state="CLOSED"),
                                           fake_sub_issue(97, labels=("wontfix",)),
                                           fake_sub_issue(98)))
@@ -210,6 +219,10 @@ def test_title() -> None:
           and problems(fake_pr(closes=(fake_issue(5), fake_issue(62)),
                                title="ci(PRs): check each PR (#62)")) == [],
           "a PR that closes several issues may end its title with any of them")
+    blockers = blockers_for(fake_pr(closes=(fake_issue(5), fake_issue(62), fake_issue(70)),
+                                    title="ci(PRs): check each PR (#6)"))
+    check(blockers[0].fix.startswith("End the title with (#5), (#62) or (#70) instead"),
+          "and is told which ones")
     check(problems(fake_pr(closes=(), title="ci(PRs): check each PR (#6)")) == ["closes no issue"],
           "a PR that closes no issue isn't told its title names the wrong one too")
     own = "title ends with this PR's own number, #7"
@@ -339,12 +352,12 @@ def test_dependencies() -> None:
           "later")
 
     check(problems(fake_pr(**stacked_on(93)), {93: "open"})
-          == ["waits for #93, which is still open (this PR is into its branch)"],
+          == ["waits for #93, which is still open (its branch is this PR's base)"],
           "a PR into the branch of an open PR waits for it")
     found = blockers_for(fake_pr(**stacked_on(93)), {93: "unmerged"})
     check([blocker.problem for blocker in found]
-          == ["waits for #93, which was closed without being merged (this PR is into its "
-              "branch)"]
+          == ["waits for #93, which was closed without being merged (its branch is this "
+              "PR's base)"]
           and found[0].fix == "Once this PR works without #93, change this PR's base branch.",
           "so does a PR into the branch of a PR closed without merging, until its base changes")
     from_main = {"baseRef": {"associatedPullRequests": {"nodes": [{"number": 93}]}}}
@@ -356,7 +369,7 @@ def test_dependencies() -> None:
     listed_too = fake_pr(body=form_body(DESCRIPTION | {"Depends on": "Stacked on #93"}),
                          **stacked_on(93))
     check(problems(listed_too, {93: "open"})
-          == ["waits for #93, which is still open (this PR is into its branch)"],
+          == ["waits for #93, which is still open (its branch is this PR's base)"],
           "a PR that is both its base and listed under Depends on blocks once")
 
     blocked = fake_pr(closes=(fake_issue(87, blocked_by=(62,)),))

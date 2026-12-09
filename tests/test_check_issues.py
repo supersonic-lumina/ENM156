@@ -31,7 +31,7 @@ def check(ok: bool, what: str) -> None:
 
 def test_review() -> None:
     """Issues as GitHub's API returns them: no type is null, and so can the body be."""
-    templates = {"task": Template("Task", "task.yml", TASK)}
+    templates = {"task": Template("Task", "Task", "task.yml", TASK)}
     url = "https://github.com/owner/repo/issues/6"
 
     def issue(issue_type: str | None, body: str | None) -> dict:
@@ -60,7 +60,7 @@ def test_review() -> None:
 def test_check_issue() -> None:
     """gh is replaced twice: check_issues.py adds the label itself, and github_api.py posts
     the comment."""
-    templates = {"task": Template("Task", "task.yml", TASK)}
+    templates = {"task": Template("Task", "Task", "task.yml", TASK)}
     issue = {"number": 6, "state": "open", "type": {"name": "Task"},
              "body": "### Context\n\nToo short", "labels": [], "comments": 3,
              "html_url": "https://github.com/owner/repo/issues/6"}

@@ -142,8 +142,8 @@ def closing_blocker(issue: dict, linked: set[int]) -> Blocker | None:
             if sub["state"] == "OPEN" and not wont_do_label(sub) and sub["number"] not in linked]
     if left:
         return Blocker(f"closes #{number}, which still has open sub-issues: {', '.join(left)}",
-                       f"Close them first or in this PR too, or link the sub-issue this PR "
-                       f"resolves instead of #{number}.")
+                       f"Close the sub-issues that are done, and add `Closes #N` to the "
+                       f"description for each one this PR resolves too. {link_instead(number)}")
     return None
 
 
@@ -151,6 +151,11 @@ def link_instead(number: int) -> str:
     """How to make the PR close another issue than #number."""
     return (f"If this PR resolves another issue, link that one instead: change `Closes #{number}` "
             f"in the description, or #{number} under Development in the sidebar.")
+
+
+def either(names: list[str]) -> str:
+    """The names as a choice, like "Bug, Feature or Task"."""
+    return " or ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 1 else "".join(names)
 
 
 def wont_do_label(issue: dict) -> str | None:
@@ -165,9 +170,10 @@ def issue_blocker(issue: dict, templates: Templates) -> Blocker | None:
     number = issue["number"]
     issue_type = (issue["issueType"] or {}).get("name")
     if not issue_type:
+        kinds = sorted(template.issue_type for template in templates.values())
         return Blocker(f"closes #{number}, which has no type",
-                       f"Give #{number} a type in its sidebar: the one whose form its "
-                       f"description follows.")
+                       f"In the sidebar of #{number}, set Type to the one whose form its "
+                       f"description follows: {either(kinds)}.")
     template = templates.get(normalize(issue_type))
     problems = find_problems(template.fields, issue["body"]) if template else []
     if not problems:
@@ -196,7 +202,7 @@ def title_blockers(title: str, closes: list[int], own: int) -> list[Blocker]:
     if kind not in TYPES:
         blockers.append(Blocker(f"title's type `{kind}` isn't one CONTRIBUTING lists",
                                 f"Change `{kind}` to one of: {', '.join(TYPES)}."))
-    instead = " or ".join(f"(#{issue})" for issue in closes)
+    instead = either([f"(#{issue})" for issue in closes])
     if number == own:
         blockers.append(Blocker(f"title ends with this PR's own number, #{number}",
                                 f"End the title with {instead} instead." if closes else
@@ -228,7 +234,7 @@ def waits_for(pr: dict, into_default: bool) -> dict[int, Dependency]:
     if not into_default and pr["baseRef"]:  # a PR from main isn't one to wait for
         for base in pr["baseRef"]["associatedPullRequests"]["nodes"]:
             dependencies.setdefault(base["number"], Dependency(
-                "this PR is into its branch", "change this PR's base branch"))
+                "its branch is this PR's base", "change this PR's base branch"))
     # Into the default branch, `Closes #5` links issue #5, which is left out below, and a PR
     # after a keyword is still one to wait for: keywords only close issues. Into another
     # branch it links nothing yet, so #5 is an issue this PR closes later, not a dependency.
