@@ -1,0 +1,50 @@
+name: Check PRs
+
+# Runs .github/scripts/check_prs.py: a PR that isn't ready to be merged fails this check and
+# gets a comment saying what blocks it and how to fix each.
+on:
+  pull_request:
+    # converted_to_draft too, so a PR that goes back to being a draft loses the comment
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only print what would change
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: read  # the issues a PR closes or waits for
+  pull-requests: write  # the comment on the PR
+
+# One run at a time per PR, so two quick edits can't both post a comment.
+concurrency:
+  group: check-prs-${{ github.event.pull_request.number || 'all' }}
+
+jobs:
+  check-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install PyYAML
+        run: pip install "pyyaml>=6.0"
+
+      - name: Check the PR
+        if: github.event_name == 'pull_request'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: python .github/scripts/check_prs.py "$PR"
+
+      - name: Check every open PR
+        if: github.event_name == 'workflow_dispatch'
+        run: python .github/scripts/check_prs.py --all ${{ inputs.dry_run && '--dry-run' || '' }}
