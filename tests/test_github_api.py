@@ -1,18 +1,21 @@
 """
-Checks .github/scripts/github_api.py: reading a list from GitHub, which comment is a
-script's own, and the calls that post, update and delete it. gh is replaced by a mock, so
-nothing reaches GitHub.
+Checks .github/scripts/github_api.py: running gh, reading a list from GitHub, which
+comment is a script's own, and the calls that post, update and delete it. gh is replaced
+by a mock, or by a Python one-liner, so nothing reaches GitHub.
 
   .venv/bin/python tests/test_github_api.py
 """
 import json
+import subprocess
 import sys
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from github_api import fetch_all, find_comment, sync_comment  # noqa: E402
+from github_api import fetch_all, find_comment, gh, sync_comment  # noqa: E402
 
+# Prints its arguments like gh prints what it fetched, and fails if the first is "fail"
+FAKE_GH = "import sys; print(' '.join(sys.argv[1:])); sys.exit(sys.argv[1] == 'fail')"
 MARKER = "<!-- a check -->"
 OLD = f"{MARKER}\nAn older list."
 NEW = f"{MARKER}\nThe new list."
@@ -24,6 +27,25 @@ def check(ok: bool, what: str) -> None:
     print(f"{'ok  ' if ok else 'FAIL'} {what}")
     if not ok:
         failures.append(what)
+
+
+def test_gh() -> None:
+    real_run = subprocess.run
+
+    def run_fake(command: list[str], **options) -> subprocess.CompletedProcess:
+        """Runs FAKE_GH instead of gh, with the same arguments and options."""
+        return real_run([sys.executable, "-c", FAKE_GH, *command[1:]], **options)
+
+    with mock.patch("subprocess.run", side_effect=run_fake):
+        output = gh("api", "user")
+        try:
+            gh("fail")
+            error = None
+        except subprocess.CalledProcessError as raised:
+            error = raised
+    check(output == "api user\n", "gh runs the GitHub CLI and returns what it prints")
+    check(error is not None and error.stderr is None,
+          "a call that fails raises, and gh's error message isn't captured, so it shows")
 
 
 def test_fetch_all() -> None:
@@ -88,6 +110,7 @@ def test_sync_comment() -> None:
 
 
 def main() -> None:
+    test_gh()
     test_fetch_all()
     test_find_comment()
     test_sync_comment()
