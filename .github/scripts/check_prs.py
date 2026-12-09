@@ -11,11 +11,16 @@ missing. A PR has to:
 - not wait for a PR or issue that isn't finished: the PR whose branch it's into, one
   listed under Depends on, or one that blocks an issue it closes
 
-Only open PRs that are ready for review are checked.
+A blocked PR gets a comment that lists what blocks it and how to fix each. The
+comment is kept up to date and deleted once nothing blocks the PR. Only open PRs that
+are ready for review are checked: a draft loses the comment, and a closed or merged PR
+is left alone.
 
-To run it you need the GitHub CLI (gh), logged in.
+To run it you need the GitHub CLI (gh), logged in. Without --dry-run, changes are made
+as you.
 
-  .venv/bin/python .github/scripts/check_prs.py 88 94    check these PRs
+  .venv/bin/python .github/scripts/check_prs.py 88 94              check these PRs
+  .venv/bin/python .github/scripts/check_prs.py --all --dry-run    every open PR, change nothing
 """
 import argparse
 import json
@@ -32,6 +37,8 @@ TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<
 DEPENDS_ON = "Depends on"  # the PR template's section for what has to be finished first
 REFERENCE = re.compile(r"(?<!\w)#(\d+)")  # #N, but not owner/repo#N
 WONT_DO = ("wontfix", "duplicate", "invalid")  # labels of an issue that won't be worked on
+MARKER = "<!-- check_prs.py -->"  # starts this script's comments, so it can find them again
+REPO = "repos/{owner}/{repo}"  # gh fills in the repository of the current folder, or of GH_REPO
 # The states (see state_of) of a PR or issue that won't be finished, and how to say so
 UNFINISHED = {"unmerged": "was closed without being merged",
               "not_planned": "was closed as not planned",
@@ -47,6 +54,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
       body
       state
       isDraft
+      comments { totalCount }
       baseRefName
       baseRef { associatedPullRequests(states: OPEN, first: 10) { nodes { number } } }
       baseRepository { defaultBranchRef { name } }
@@ -227,6 +235,18 @@ def summarize(problems: list[tuple[str, str]]) -> str:
     return ", ".join(f"{label} ({why})" for label, why in problems)
 
 
+def comment_text(blockers: list[Blocker]) -> str:
+    """The comment for a PR that something blocks: each blocker, with how to fix it."""
+    items = "\n".join(f"- **{blocker.problem[0].upper()}{blocker.problem[1:]}.** {blocker.fix}"
+                      for blocker in blockers)
+    return (f"{MARKER}\n"
+            f"This PR can't be merged yet:\n\n"
+            f"{items}\n\n"
+            f"This comment is kept up to date and goes away once nothing blocks the PR. Fixing "
+            f"something outside it, like an issue it closes or a PR it waits for, doesn't start "
+            f"the check again: re-run it from the Checks tab.")
+
+
 def gh(*args: str) -> str:
     """Run the GitHub CLI and return what it prints. Its errors go straight to the terminal."""
     result = subprocess.run(["gh", *args], check=True, stdout=subprocess.PIPE, encoding="utf-8")
@@ -253,33 +273,78 @@ def state_of(item: dict) -> str:
 
 def fetch_states() -> dict[int, str]:
     """The state_of each issue and PR in the repository, by number."""
-    output = gh("api", "--paginate", "repos/{owner}/{repo}/issues?state=all&per_page=100",
-                "--jq", ".[]")
+    output = gh("api", "--paginate", f"{REPO}/issues?state=all&per_page=100", "--jq", ".[]")
     return {item["number"]: state_of(item) for item in map(json.loads, output.splitlines())}
 
 
+def fetch_open_prs() -> list[int]:
+    """The numbers of the open PRs."""
+    output = gh("api", "--paginate", f"{REPO}/pulls?state=open&per_page=100", "--jq", ".[].number")
+    return sorted(int(number) for number in output.split())
+
+
+def find_comment(pr: dict) -> dict | None:
+    """This script's comment on the PR, if there is one."""
+    if pr["comments"]["totalCount"] == 0:
+        return None
+    lines = gh("api", "--paginate", f"{REPO}/issues/{pr['number']}/comments", "--jq", ".[]")
+    comments = map(json.loads, lines.splitlines())
+    return next((comment for comment in comments if comment["body"].startswith(MARKER)), None)
+
+
+def sync_comment(pr: dict, wanted: str | None, dry_run: bool) -> str | None:
+    """Post, update or delete this script's comment so it says `wanted`, and say which."""
+    existing = find_comment(pr)
+    if existing is None:
+        if wanted is None:
+            return None
+        call = ["api", f"{REPO}/issues/{pr['number']}/comments", "-f", f"body={wanted}"]
+        action = "post comment"
+    elif wanted is None:
+        call = ["api", "--method", "DELETE", f"{REPO}/issues/comments/{existing['id']}"]
+        action = "delete comment"
+    elif existing["body"].replace("\r\n", "\n") != wanted:
+        call = ["api", "--method", "PATCH", f"{REPO}/issues/comments/{existing['id']}",
+                "-f", f"body={wanted}"]
+        action = "update comment"
+    else:
+        return None
+    if not dry_run:
+        gh(*call)
+    return action
+
+
 def check_pr(pr: dict, templates: Templates, pr_template: tuple[Field, ...],
-             states: dict[int, str]) -> bool:
-    """Print a line about the PR and what blocks it. Returns whether anything does."""
-    if pr["state"] != "OPEN" or pr["isDraft"]:
-        why = "draft" if pr["state"] == "OPEN" else pr["state"].lower()
-        print(f"#{pr['number']} skipped: {why}")
+             states: dict[int, str], dry_run: bool) -> bool:
+    """Bring the PR's comment in line with what blocks it, and print a line about it.
+    Returns whether anything blocks it."""
+    if pr["state"] != "OPEN":
+        print(f"#{pr['number']} skipped: {pr['state'].lower()}")
         return False
-    blockers = review(pr, templates, pr_template, states)
-    print(f"#{pr['number']} " + ("; ".join(blocker.problem for blocker in blockers) or "ok"))
+    blockers = [] if pr["isDraft"] else review(pr, templates, pr_template, states)
+    action = sync_comment(pr, comment_text(blockers) if blockers else None, dry_run)
+    why = "skipped: draft" if pr["isDraft"] else "; ".join(b.problem for b in blockers) or "ok"
+    print(f"#{pr['number']} {why}" + (f" -> {action}" if action else ""))
     return bool(blockers)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Fails if a PR isn't ready to be merged, "
-                                                 "and says why.")
-    parser.add_argument("numbers", nargs="+", type=int, help="the PRs to check")
+    parser = argparse.ArgumentParser(description="Fails if a PR isn't ready to be merged, and "
+                                                 "keeps a comment on it saying why.")
+    parser.add_argument("numbers", nargs="*", type=int, help="the PRs to check")
+    parser.add_argument("--all", action="store_true", help="check every open PR")
+    parser.add_argument("--dry-run", action="store_true", help="only print what would change")
     args = parser.parse_args()
+    if bool(args.numbers) == args.all:
+        parser.error("give either PR numbers or --all")
+
     templates, pr_template = load_templates(), load_pr_template()
     states = fetch_states()
-    blocked = sum(check_pr(fetch_pr(number), templates, pr_template, states)
-                  for number in args.numbers)
-    print(f"\n{blocked} of {len(args.numbers)} PRs are blocked.")
+    numbers = fetch_open_prs() if args.all else args.numbers
+    blocked = sum(check_pr(fetch_pr(number), templates, pr_template, states, args.dry_run)
+                  for number in numbers)
+    print(f"\n{blocked} of {len(numbers)} PRs are blocked."
+          + (" Dry run, nothing changed." if args.dry_run else ""))
     sys.exit(1 if blocked else 0)
 
 
