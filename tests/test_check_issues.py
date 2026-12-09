@@ -1,18 +1,19 @@
 """
 Checks .github/scripts/check_issues.py: the comment and log line it makes for an
-issue, and skipping deleted issues.
+issue, skipping deleted issues, and listing the open ones.
 
   .venv/bin/python tests/test_check_issues.py
 """
 import contextlib
 import io
+import json
 import subprocess
 import sys
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from check_issues import MARKER, fetch_issue, review  # noqa: E402
+from check_issues import MARKER, fetch_issue, fetch_open_issues, review  # noqa: E402
 from descriptions import Template  # noqa: E402
 # tests/ is on the path: this file's folder
 from fake_issues import FILLED, TASK, form_body  # noqa: E402
@@ -80,9 +81,21 @@ def test_fetch_issue() -> None:
           "any other error, like 404, stops the run and shows gh's message")
 
 
+def test_fetch_open_issues() -> None:
+    listed = [{"number": 1, "title": "An issue"},
+              {"number": 2, "title": "A PR", "pull_request": {}}]
+    output = "".join(json.dumps(item) + "\n" for item in listed)
+    with mock.patch("github_api.gh", return_value=output) as gh:
+        found = fetch_open_issues()
+    check(found == listed[:1]
+          and gh.call_args.args[2] == "repos/{owner}/{repo}/issues?state=open&per_page=100",
+          "the open issues are listed, without the PRs the API lists as issues too")
+
+
 def main() -> None:
     test_review()
     test_fetch_issue()
+    test_fetch_open_issues()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
 

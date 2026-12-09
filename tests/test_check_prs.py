@@ -16,6 +16,7 @@ that says so, and which PRs it skips.
 """
 import contextlib
 import io
+import json
 import re
 import sys
 from pathlib import Path
@@ -23,7 +24,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
 from check_prs import (DEPENDS_ON, MARKER, TYPES, Blocker, check_pr, comment_text,  # noqa: E402
-                       review, state_of)
+                       fetch_states, review, state_of)
 from descriptions import PR_MIN_LENGTH, ROOT, Field, Template, load_pr_template  # noqa: E402
 # tests/ is on the path: this file's folder
 from fake_issues import FILLED, TASK, form_body  # noqa: E402
@@ -315,6 +316,16 @@ def test_state_of() -> None:
     check(all(state_of(fields) == state for fields, state in expected),
           "issues and PRs are open, done, unmerged, not planned or duplicate as GitHub says, and "
           "an issue closed without a reason is done")
+
+    listed = [{"number": 5, "state": "open", "state_reason": None},
+              {"number": 93, "state": "closed", "state_reason": None,
+               "pull_request": {"merged_at": None}}]
+    output = "".join(json.dumps(item) + "\n" for item in listed)
+    with mock.patch("github_api.gh", return_value=output) as gh:
+        states = fetch_states()
+    check(states == {5: "open", 93: "unmerged"}
+          and gh.call_args.args[2] == "repos/{owner}/{repo}/issues?state=all&per_page=100",
+          "the state of every issue and PR, open or closed, is fetched by its number")
 
 
 def test_comment() -> None:

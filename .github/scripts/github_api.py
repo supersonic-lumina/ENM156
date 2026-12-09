@@ -1,8 +1,9 @@
 """
 What check_issues.py and check_prs.py both need from GitHub: running the GitHub CLI
-(gh), and keeping the script's comment on an issue or PR up to date. Each script starts
-its comments with its own marker, an HTML comment that GitHub doesn't show, so it can
-find them again. To GitHub's REST API a PR is an issue, so the same calls work for both.
+(gh), reading a list from the REST API, and keeping the script's comment on an issue or
+PR up to date. Each script starts its comments with its own marker, an HTML comment that
+GitHub doesn't show, so it can find them again. To GitHub's REST API a PR is an issue, so
+the same calls work for both.
 """
 import json
 import subprocess
@@ -16,13 +17,19 @@ def gh(*args: str) -> str:
     return result.stdout
 
 
+def fetch_all(path: str) -> list[dict]:
+    """Every item the REST API lists at `path`, from all its pages."""
+    output = gh("api", "--paginate", path, "--jq", ".[]")  # one item per line
+    # Split at \n only: gh doesn't escape U+0085 in a text, and str.splitlines() splits there too
+    return [json.loads(line) for line in output.split("\n") if line]
+
+
 def find_comment(number: int, count: int, marker: str) -> dict | None:
     """The comment on issue or PR `number` that starts with `marker`, if there is one.
     `count` is how many comments it has: if it has none, GitHub isn't asked."""
     if count == 0:
         return None
-    lines = gh("api", "--paginate", f"{REPO}/issues/{number}/comments", "--jq", ".[]")
-    comments = map(json.loads, lines.splitlines())
+    comments = fetch_all(f"{REPO}/issues/{number}/comments")
     return next((comment for comment in comments if comment["body"].startswith(marker)), None)
 
 

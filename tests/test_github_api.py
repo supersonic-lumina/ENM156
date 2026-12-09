@@ -1,6 +1,7 @@
 """
-Checks .github/scripts/github_api.py: which comment is a script's own, and the calls
-that post, update and delete it. gh is replaced by a mock, so nothing reaches GitHub.
+Checks .github/scripts/github_api.py: reading a list from GitHub, which comment is a
+script's own, and the calls that post, update and delete it. gh is replaced by a mock, so
+nothing reaches GitHub.
 
   .venv/bin/python tests/test_github_api.py
 """
@@ -10,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from github_api import find_comment, sync_comment  # noqa: E402
+from github_api import fetch_all, find_comment, sync_comment  # noqa: E402
 
 MARKER = "<!-- a check -->"
 OLD = f"{MARKER}\nAn older list."
@@ -23,6 +24,19 @@ def check(ok: bool, what: str) -> None:
     print(f"{'ok  ' if ok else 'FAIL'} {what}")
     if not ok:
         failures.append(what)
+
+
+def test_fetch_all() -> None:
+    listed = [{"number": 1, "body": "pasted\x85text"}, {"number": 2, "body": "more"}]
+    # Like gh: one item per line, with U+0085 as it is (ensure_ascii=False)
+    output = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in listed)
+    with mock.patch("github_api.gh", return_value=output) as gh:
+        found = fetch_all("repos/{owner}/{repo}/issues")
+    check(found == listed and gh.call_args == mock.call(
+              "api", "--paginate", "repos/{owner}/{repo}/issues", "--jq", ".[]"),
+          "every item of a list is read whole, also one with U+0085 in a text")
+    with mock.patch("github_api.gh", return_value=""):
+        check(fetch_all("repos/{owner}/{repo}/issues") == [], "an empty list is read as one")
 
 
 def test_find_comment() -> None:
@@ -72,6 +86,7 @@ def test_sync_comment() -> None:
 
 
 def main() -> None:
+    test_fetch_all()
     test_find_comment()
     test_sync_comment()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")

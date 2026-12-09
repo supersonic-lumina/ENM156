@@ -26,7 +26,7 @@ from urllib.parse import quote
 
 from descriptions import (TEMPLATE_PATH, Template, Templates, find_problems, load_templates,
                           normalize)
-from github_api import REPO, gh, sync_comment
+from github_api import REPO, fetch_all, gh, sync_comment
 
 LABEL = "bad description"
 LABEL_COLOR = "ff0000"
@@ -80,8 +80,8 @@ def fetch_issue(number: int) -> dict | None:
 
 def fetch_open_issues() -> list[dict]:
     """Every open issue. The API lists pull requests as issues too, so they're left out."""
-    lines = gh("api", "--paginate", f"{REPO}/issues?state=open&per_page=100", "--jq", ".[]")
-    return [issue for issue in map(json.loads, lines.splitlines()) if "pull_request" not in issue]
+    issues = fetch_all(f"{REPO}/issues?state=open&per_page=100")
+    return [issue for issue in issues if "pull_request" not in issue]
 
 
 @functools.cache  # runs once, however many issues get the label

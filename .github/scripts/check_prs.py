@@ -30,7 +30,7 @@ from dataclasses import dataclass
 
 from descriptions import (HEADING, HTML_COMMENT, PR_MIN_LENGTH, Field, Templates, find_problems,
                           load_pr_template, load_templates, normalize, update_fence)
-from github_api import REPO, gh, sync_comment
+from github_api import REPO, fetch_all, gh, sync_comment
 
 TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as in CONTRIBUTING.md
 TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>\d+)\)")
@@ -307,8 +307,8 @@ def state_of(item: dict) -> str:
 
 def fetch_states() -> dict[int, str]:
     """The state_of each issue and PR in the repository, by number."""
-    output = gh("api", "--paginate", f"{REPO}/issues?state=all&per_page=100", "--jq", ".[]")
-    return {item["number"]: state_of(item) for item in map(json.loads, output.splitlines())}
+    items = fetch_all(f"{REPO}/issues?state=all&per_page=100")
+    return {item["number"]: state_of(item) for item in items}
 
 
 def fetch_open_prs() -> list[int]:
