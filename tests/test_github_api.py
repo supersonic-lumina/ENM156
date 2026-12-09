@@ -50,6 +50,8 @@ def test_find_comment() -> None:
     with mock.patch("github_api.gh", side_effect=AssertionError("gh was called")):
         check(find_comment(7, 0, MARKER) is None,
               "an issue or PR without comments isn't asked for them")
+    with mock.patch("github_api.gh", return_value=json.dumps(ours)):
+        check(find_comment(7, 1, MARKER) == ours, "one with a single comment is")
 
 
 def test_sync_comment() -> None:
