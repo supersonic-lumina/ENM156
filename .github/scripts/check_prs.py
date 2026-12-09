@@ -6,6 +6,8 @@ missing. A PR has to:
 - have the title `type(scope): summary (#N)`, with a type from CONTRIBUTING.md and #N
   an issue it closes
 - have the required sections of the PR template in its description, none too short
+- not wait for a PR or issue that isn't finished: the PR whose branch it's into, one
+  listed under Depends on, or one that blocks an issue it closes
 
 Only open PRs that are ready for review are checked.
 
@@ -20,11 +22,18 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-from descriptions import (PR_MIN_LENGTH, Field, Templates, find_problems, load_pr_template,
-                          load_templates, normalize)
+from descriptions import (PR_MIN_LENGTH, Field, Templates, find_problems, find_sections,
+                          load_pr_template, load_templates, normalize)
 
 TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as in CONTRIBUTING.md
 TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>\d+)\)")
+DEPENDS_ON = "Depends on"  # the PR template's section for what has to be finished first
+REFERENCE = re.compile(r"(?<!\w)#(\d+)")  # #N, but not owner/repo#N
+# The states (see state_of) of a PR or issue that won't be finished, and how to say so
+UNFINISHED = {"unmerged": "was closed without being merged",
+              "not_planned": "was closed as not planned",
+              "duplicate": "was closed as a duplicate",
+              "missing": "isn't an issue or PR in this repository"}
 
 QUERY = """
 query($owner: String!, $repo: String!, $number: Int!) {
@@ -36,8 +45,11 @@ query($owner: String!, $repo: String!, $number: Int!) {
       state
       isDraft
       baseRefName
+      baseRef { associatedPullRequests(states: OPEN, first: 10) { nodes { number } } }
       baseRepository { defaultBranchRef { name } }
-      closingIssuesReferences(first: 50) { nodes { number issueType { name } body } }
+      closingIssuesReferences(first: 50) {
+        nodes { number issueType { name } body blockedBy(first: 50) { nodes { number } } }
+      }
     }
   }
 }
@@ -50,8 +62,16 @@ class Blocker:
     fix: str  # how to fix it
 
 
-def review(pr: dict, templates: Templates, pr_template: tuple[Field, ...]) -> list[Blocker]:
-    """What keeps a PR, as fetch_pr returns it, from being merged."""
+@dataclass(frozen=True, slots=True)
+class Dependency:
+    why: str  # why the PR waits for it, like "listed under Depends on"
+    unlink: str  # how to stop waiting for it, like "take it out of Depends on"
+
+
+def review(pr: dict, templates: Templates, pr_template: tuple[Field, ...],
+           states: dict[int, str]) -> list[Blocker]:
+    """What keeps a PR, as fetch_pr returns it, from being merged. states are those of the
+    repository's issues and PRs, as fetch_states returns them."""
     blockers = []
     issues = pr["closingIssuesReferences"]["nodes"]
     into_default = pr["baseRefName"] == pr["baseRepository"]["defaultBranchRef"]["name"]
@@ -70,6 +90,10 @@ def review(pr: dict, templates: Templates, pr_template: tuple[Field, ...]) -> li
     blocker = description_blocker(pr["body"], pr_template)
     if blocker:
         blockers.append(blocker)
+    for number, dependency in waits_for(pr, pr_template, into_default).items():
+        blocker = dependency_blocker(number, dependency, states.get(number, "missing"))
+        if blocker:
+            blockers.append(blocker)
     return blockers
 
 
@@ -124,6 +148,43 @@ def description_blocker(body: str, pr_template: tuple[Field, ...]) -> Blocker | 
                    f"template say what goes in each.")
 
 
+def waits_for(pr: dict, pr_template: tuple[Field, ...],
+              into_default: bool) -> dict[int, Dependency]:
+    """The PRs and issues that have to be finished before this PR is merged: the PR whose
+    branch it's into, the ones listed under Depends on, and the ones that block an issue it
+    closes. The issues it closes itself are left out."""
+    dependencies: dict[int, Dependency] = {}  # the first reason found for each number
+    if not into_default and pr["baseRef"]:  # an open PR from main isn't one to wait for
+        for base in pr["baseRef"]["associatedPullRequests"]["nodes"]:
+            dependencies.setdefault(base["number"], Dependency(
+                "this PR is into its branch", "change this PR's base branch"))
+    sections = find_sections(pr["body"], (field.label for field in pr_template))
+    for number in REFERENCE.findall(sections.get(normalize(DEPENDS_ON), "")):
+        dependencies.setdefault(int(number), Dependency(
+            "listed under Depends on", "take it out of Depends on"))
+    issues = pr["closingIssuesReferences"]["nodes"]
+    for issue in issues:
+        blocked = issue["number"]
+        for blocking in issue["blockedBy"]["nodes"]:
+            dependencies.setdefault(blocking["number"], Dependency(
+                f"it blocks #{blocked}, which this PR closes",
+                f"remove it from Blocked by in the sidebar of #{blocked}"))
+    for issue in issues:
+        dependencies.pop(issue["number"], None)
+    return dependencies
+
+
+def dependency_blocker(number: int, dependency: Dependency, state: str) -> Blocker | None:
+    """What's wrong with waiting for #number, given its state, if anything."""
+    if state == "done":
+        return None
+    if state == "open":
+        return Blocker(f"waits for #{number}, which is still open ({dependency.why})",
+                       f"Convert this PR to a draft until #{number} is closed.")
+    return Blocker(f"waits for #{number}, which {UNFINISHED[state]} ({dependency.why})",
+                   f"Once this PR works without #{number}, {dependency.unlink}.")
+
+
 def summarize(problems: list[tuple[str, str]]) -> str:
     """Sections and what's wrong with them, like "Steps (missing), Done when (empty)"."""
     return ", ".join(f"{label} ({why})" for label, why in problems)
@@ -143,13 +204,31 @@ def fetch_pr(number: int) -> dict:
     return json.loads(output)["data"]["repository"]["pullRequest"]
 
 
-def check_pr(pr: dict, templates: Templates, pr_template: tuple[Field, ...]) -> bool:
+def state_of(item: dict) -> str:
+    """An issue's or PR's state, as GitHub's REST API lists it: open, done or one of
+    UNFINISHED. An issue closed without a reason is done, like one closed as completed."""
+    if item["state"] == "open":
+        return "open"
+    if "pull_request" in item:
+        return "done" if item["pull_request"]["merged_at"] else "unmerged"
+    return item["state_reason"] if item["state_reason"] in UNFINISHED else "done"
+
+
+def fetch_states() -> dict[int, str]:
+    """The state_of each issue and PR in the repository, by number."""
+    output = gh("api", "--paginate", "repos/{owner}/{repo}/issues?state=all&per_page=100",
+                "--jq", ".[]")
+    return {item["number"]: state_of(item) for item in map(json.loads, output.splitlines())}
+
+
+def check_pr(pr: dict, templates: Templates, pr_template: tuple[Field, ...],
+             states: dict[int, str]) -> bool:
     """Print a line about the PR and what blocks it. Returns whether anything does."""
     if pr["state"] != "OPEN" or pr["isDraft"]:
         why = "draft" if pr["state"] == "OPEN" else pr["state"].lower()
         print(f"#{pr['number']} skipped: {why}")
         return False
-    blockers = review(pr, templates, pr_template)
+    blockers = review(pr, templates, pr_template, states)
     print(f"#{pr['number']} " + ("; ".join(blocker.problem for blocker in blockers) or "ok"))
     return bool(blockers)
 
@@ -160,7 +239,9 @@ def main() -> None:
     parser.add_argument("numbers", nargs="+", type=int, help="the PRs to check")
     args = parser.parse_args()
     templates, pr_template = load_templates(), load_pr_template()
-    blocked = sum(check_pr(fetch_pr(number), templates, pr_template) for number in args.numbers)
+    states = fetch_states()
+    blocked = sum(check_pr(fetch_pr(number), templates, pr_template, states)
+                  for number in args.numbers)
     print(f"\n{blocked} of {len(args.numbers)} PRs are blocked.")
     sys.exit(1 if blocked else 0)
 

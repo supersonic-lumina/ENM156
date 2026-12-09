@@ -7,6 +7,8 @@ PRs it skips.
 - Its title has to be `type(scope): summary (#N)`, with a type CONTRIBUTING lists and #N
   an issue it closes
 - Its description has to have the required sections of the PR template, none too short
+- It can't be ready for review while it waits for a PR or issue that isn't finished: the PR
+  whose branch it's into, one listed under Depends on, or one that blocks an issue it closes
 
   .venv/bin/python tests/test_check_prs.py
 """
@@ -17,8 +19,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from check_prs import TYPES, Blocker, check_pr, review  # noqa: E402
-from descriptions import PR_MIN_LENGTH, ROOT, Field, Template  # noqa: E402
+from check_prs import DEPENDS_ON, TYPES, Blocker, check_pr, review, state_of  # noqa: E402
+from descriptions import PR_MIN_LENGTH, ROOT, Field, Template, load_pr_template  # noqa: E402
 # tests/ is on the path: this file's folder
 from fake_issues import FILLED, TASK, form_body  # noqa: E402
 
@@ -38,10 +40,11 @@ def check(ok: bool, what: str) -> None:
 
 
 def fake_issue(number: int = 5, issue_type: str | None = "Task",
-               body: str = form_body(FILLED)) -> dict:
+               body: str = form_body(FILLED), blocked_by: tuple[int, ...] = ()) -> dict:
     """An issue a PR closes, as fetch_pr returns it: a filled-in Task unless the arguments
     say otherwise. GitHub gives null for no type."""
-    return {"number": number, "issueType": issue_type and {"name": issue_type}, "body": body}
+    return {"number": number, "issueType": issue_type and {"name": issue_type}, "body": body,
+            "blockedBy": {"nodes": [{"number": other} for other in blocked_by]}}
 
 
 def fake_pr(closes: tuple[dict, ...] | None = None, **fields) -> dict:
@@ -52,16 +55,24 @@ def fake_pr(closes: tuple[dict, ...] | None = None, **fields) -> dict:
     title = f"ci(PRs): check each PR (#{issues[0]['number'] if issues else 5})"
     return {"number": 7, "title": title, "body": form_body(DESCRIPTION), "state": "OPEN",
             "isDraft": False, "baseRefName": "main",
+            "baseRef": {"associatedPullRequests": {"nodes": []}},
             "baseRepository": {"defaultBranchRef": {"name": "main"}},
             "closingIssuesReferences": {"nodes": issues}, **fields}
 
 
-def blockers_for(pr: dict) -> list[Blocker]:
-    return review(pr, TEMPLATES, PR_TEMPLATE)
+def stacked_on(number: int) -> dict:
+    """The fields of a PR into the branch of PR #number."""
+    return {"baseRefName": "refactor/90-shared-description-parser",
+            "baseRef": {"associatedPullRequests": {"nodes": [{"number": number}]}}}
 
 
-def problems(pr: dict) -> list[str]:
-    return [blocker.problem for blocker in blockers_for(pr)]
+def blockers_for(pr: dict, states: dict[int, str] | None = None) -> list[Blocker]:
+    """What blocks the PR, if the issues and PRs have these states (see state_of)."""
+    return review(pr, TEMPLATES, PR_TEMPLATE, states or {})
+
+
+def problems(pr: dict, states: dict[int, str] | None = None) -> list[str]:
+    return [blocker.problem for blocker in blockers_for(pr, states)]
 
 
 def test_issue_links() -> None:
@@ -162,12 +173,87 @@ def test_description() -> None:
           "a PR into another branch needs a description too")
 
 
+def test_dependencies() -> None:
+    listed = fake_pr(body=form_body(DESCRIPTION | {"Depends on": "#93, which moves the parser"}))
+    found = blockers_for(listed, {93: "open"})
+    check([blocker.problem for blocker in found]
+          == ["waits for #93, which is still open (listed under Depends on)"]
+          and "draft" in found[0].fix,
+          "an open PR or issue listed under Depends on blocks the PR, and the fix says to make it "
+          "a draft")
+    check(problems(listed, {93: "done"}) == [], "once that one is finished, the PR passes")
+    found = blockers_for(listed, {93: "unmerged"})
+    check([blocker.problem for blocker in found]
+          == ["waits for #93, which was closed without being merged (listed under Depends on)"]
+          and found[0].fix == "Once this PR works without #93, take it out of Depends on.",
+          "one closed without being merged blocks it too, and the fix says how to stop waiting "
+          "for it")
+    check(problems(listed)
+          == ["waits for #93, which isn't an issue or PR in this repository (listed under "
+              "Depends on)"],
+          "so does a number that isn't an issue or PR in the repository")
+    body = form_body({"Depends on": "#93, not supersonic-lumina/other#94",
+                      "Changes": "Like #60, but for PRs.",
+                      "How it was checked": DESCRIPTION["How it was checked"]})
+    check(problems(fake_pr(body=body), {60: "open", 93: "open", 94: "open"})
+          == ["waits for #93, which is still open (listed under Depends on)"],
+          "only #N under Depends on counts: not owner/repo#N, and not #N in the next section")
+
+    check(problems(fake_pr(**stacked_on(93)), {93: "open"})
+          == ["waits for #93, which is still open (this PR is into its branch)"],
+          "a PR into the branch of an open PR waits for it")
+    from_main = {"baseRef": {"associatedPullRequests": {"nodes": [{"number": 93}]}}}
+    check(problems(fake_pr(**from_main), {93: "open"}) == [],
+          "a PR into main doesn't wait for an open PR from main")
+    listed_too = fake_pr(body=form_body(DESCRIPTION | {"Depends on": "Stacked on #93"}),
+                         **stacked_on(93))
+    check(problems(listed_too, {93: "open"})
+          == ["waits for #93, which is still open (this PR is into its branch)"],
+          "a PR that is both its base and listed under Depends on blocks once")
+
+    blocked = fake_pr(closes=(fake_issue(87, blocked_by=(62,)),))
+    check(problems(blocked, {62: "open"})
+          == ["waits for #62, which is still open (it blocks #87, which this PR closes)"],
+          "an open issue that blocks one the PR closes is waited for")
+    found = blockers_for(blocked, {62: "not_planned"})
+    check([blocker.problem for blocker in found]
+          == ["waits for #62, which was closed as not planned (it blocks #87, which this PR "
+              "closes)"]
+          and "Blocked by in the sidebar of #87" in found[0].fix,
+          "a blocking issue closed as not planned blocks the PR until it's removed from the "
+          "issue's Blocked by")
+    both = (fake_issue(61, blocked_by=(64,)), fake_issue(64))
+    check(problems(fake_pr(closes=both), {61: "open", 64: "open"}) == [],
+          "an issue the PR closes itself isn't waited for")
+
+    check(DEPENDS_ON in [field.label for field in load_pr_template()],
+          f"the real PR template has the {DEPENDS_ON} section this reads")
+
+
+def test_state_of() -> None:
+    def item(state: str, reason: str | None = None, merged: bool | None = None) -> dict:
+        """An issue as GitHub's REST API lists it, or a PR if merged is given."""
+        fields: dict = {"state": state, "state_reason": reason}
+        if merged is not None:
+            fields["pull_request"] = {"merged_at": "2026-12-06T16:04:58Z" if merged else None}
+        return fields
+
+    expected = [(item("open"), "open"), (item("open", merged=False), "open"),
+                (item("closed", merged=True), "done"), (item("closed", merged=False), "unmerged"),
+                (item("closed", "completed"), "done"), (item("closed"), "done"),
+                (item("closed", "not_planned"), "not_planned"),
+                (item("closed", "duplicate"), "duplicate")]
+    check(all(state_of(fields) == state for fields, state in expected),
+          "issues and PRs are open, done, unmerged, not planned or duplicate as GitHub says, and "
+          "an issue closed without a reason is done")
+
+
 def test_check_pr() -> None:
     def run(pr: dict) -> tuple[bool, str]:
         """What check_pr returns for the PR, and what it prints."""
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            blocked = check_pr(pr, TEMPLATES, PR_TEMPLATE)
+            blocked = check_pr(pr, TEMPLATES, PR_TEMPLATE, {})
         return blocked, out.getvalue()
 
     check(run(fake_pr()) == (False, "#7 ok\n"), "a PR with no blockers passes")
@@ -189,6 +275,8 @@ def main() -> None:
     test_closed_issues()
     test_title()
     test_description()
+    test_dependencies()
+    test_state_of()
     test_check_pr()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
