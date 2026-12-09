@@ -139,9 +139,16 @@ def test_closed_issues() -> None:
 
 def test_issue_state() -> None:
     found = blockers_for(fake_pr(closes=(fake_issue(62, state="CLOSED", issue_type=None),)))
+    link_instead = ("If this PR resolves another issue, link that one instead: change "
+                    "`Closes #62` in the description, or #62 under Development in the sidebar.")
     check([blocker.problem for blocker in found] == ["closes #62, which is already closed"]
-          and "reopen #62" in found[0].fix,
-          "an issue that's already closed blocks the PR, whatever else is wrong with it")
+          and found[0].fix == f"Reopen #62 if it isn't done. {link_instead}",
+          "an issue that's already closed blocks the PR, whatever else is wrong with it, and "
+          "the fix says to reopen it or change the link, as adding one doesn't remove it")
+    found = blockers_for(fake_pr(closes=(fake_issue(62, labels=("wontfix",)),)))
+    check(found[0].fix == "Remove the wontfix label from #62 if it should be done after all. "
+                          + link_instead,
+          "the fix for a wontfix issue says which label to remove")
     check(all(problems(fake_pr(closes=(fake_issue(62, labels=("bug", label)),)))
               == [f"closes #62, which is labeled {label}"]
               for label in ("wontfix", "duplicate", "invalid"))

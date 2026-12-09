@@ -132,13 +132,12 @@ def closing_blocker(issue: dict, linked: set[int]) -> Blocker | None:
     number = issue["number"]
     if issue["state"] == "CLOSED":
         return Blocker(f"closes #{number}, which is already closed",
-                       f"Link the issue this PR resolves instead, or reopen #{number} if it "
-                       f"isn't done.")
+                       f"Reopen #{number} if it isn't done. {link_instead(number)}")
     label = wont_do_label(issue)
     if label:
         return Blocker(f"closes #{number}, which is labeled {label}",
-                       f"Link the issue this PR resolves instead, or remove the label from "
-                       f"#{number} if it should be done after all.")
+                       f"Remove the {label} label from #{number} if it should be done after "
+                       f"all. {link_instead(number)}")
     left = [f"#{sub['number']}" for sub in issue["subIssues"]["nodes"]
             if sub["state"] == "OPEN" and not wont_do_label(sub) and sub["number"] not in linked]
     if left:
@@ -146,6 +145,12 @@ def closing_blocker(issue: dict, linked: set[int]) -> Blocker | None:
                        f"Close them first or in this PR too, or link the sub-issue this PR "
                        f"resolves instead of #{number}.")
     return None
+
+
+def link_instead(number: int) -> str:
+    """How to make the PR close another issue than #number."""
+    return (f"If this PR resolves another issue, link that one instead: change `Closes #{number}` "
+            f"in the description, or #{number} under Development in the sidebar.")
 
 
 def wont_do_label(issue: dict) -> str | None:
