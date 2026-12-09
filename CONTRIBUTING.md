@@ -106,9 +106,9 @@ The type is one of the [branch types](#branch-types), and the scope is the part 
 
 ### PR check
 
-An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when a PR is opened, reopened or marked ready, and when its title, description, base branch or commits change. The PR can't be merged until it passes. Drafts and PRs with merge conflicts aren't checked. It blocks a PR that:
+An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when a PR is opened, reopened or marked ready, and when its title, description, base branch or commits change. A PR into main can't be merged until it passes. Drafts and PRs with merge conflicts aren't checked. It blocks a PR that:
 
-- closes no issue
+- is into main and closes no issue
 - closes an issue that's already closed, is labeled `wontfix`, `duplicate` or `invalid`, has open sub-issues the PR doesn't close too, has no type, or fails the [issue check](#issues)
 - has a title that doesn't follow the format above
 - is missing a required section of the template, or has one that's too short

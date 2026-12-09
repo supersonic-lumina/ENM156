@@ -1,7 +1,8 @@
 """
 Checks a PR for what it needs before it can be merged, and fails if something is
 missing. A PR has to:
-- close an issue: `Closes #N` in its description, or an issue linked under Development
+- close an issue, if it's into the default branch: `Closes #N` in its description, or
+  an issue linked under Development
 - close only open issues, none labeled wontfix, duplicate or invalid, and none with open
   sub-issues it doesn't close too
 - close only issues that have a type and pass the issue check
@@ -324,7 +325,7 @@ def comment_text(blockers: list[Blocker]) -> str:
     items = "\n".join(f"- **{blocker.problem[0].upper()}{blocker.problem[1:]}.** {blocker.fix}"
                       for blocker in blockers)
     return (f"{MARKER}\n"
-            f"This PR can't be merged yet:\n\n"
+            f"This PR isn't ready to be merged:\n\n"
             f"{items}\n\n"
             f"This comment is kept up to date and goes away once nothing blocks the PR. The "
             f"check runs again when the PR's title, description, base branch or commits change. "

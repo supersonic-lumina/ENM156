@@ -423,7 +423,7 @@ def test_state_of() -> None:
 def test_comment() -> None:
     text = comment_text([Blocker("closes no issue", "Add `Closes #N` to the description."),
                          Blocker("title isn't `type(scope): summary (#N)`", "Change the title.")])
-    check(text.startswith(MARKER + "\n")
+    check(text.startswith(MARKER + "\nThis PR isn't ready to be merged:\n\n- **")
           and "\n- **Closes no issue.** Add `Closes #N` to the description.\n" in text
           and "\n- **Title isn't `type(scope): summary (#N)`.** Change the title.\n" in text,
           "the comment lists each blocker with its fix")
