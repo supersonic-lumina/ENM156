@@ -33,6 +33,7 @@ PR_TEMPLATE = (Field("Changes", True, PR_MIN_LENGTH),
                Field("How it was checked", True, PR_MIN_LENGTH), Field("Depends on", False, 1))
 DESCRIPTION = {"Changes": "Checks each PR's description.",
                "How it was checked": "Ran tests/test_check_prs.py."}
+REPOSITORY = "supersonic-lumina/ENM156"
 
 failures: list[str] = []
 
@@ -64,7 +65,7 @@ def fake_pr(closes: tuple[dict, ...] | None = None, **fields) -> dict:
     return {"number": 7, "title": title, "body": form_body(DESCRIPTION), "state": "OPEN",
             "isDraft": False, "comments": {"totalCount": 0}, "baseRefName": "main",
             "baseRef": {"associatedPullRequests": {"nodes": []}},
-            "baseRepository": {"defaultBranchRef": {"name": "main"}},
+            "baseRepository": {"nameWithOwner": REPOSITORY, "defaultBranchRef": {"name": "main"}},
             "closingIssuesReferences": {"nodes": issues}, **fields}
 
 
@@ -92,7 +93,8 @@ def test_issue_links() -> None:
     check(problems(fake_pr(closes=(), baseRefName="refactor/90-shared-description-parser")) == [],
           "a PR into another branch isn't asked to close an issue, as `Closes #N` doesn't "
           "link there")
-    develop = {"baseRepository": {"defaultBranchRef": {"name": "develop"}}}
+    develop = {"baseRepository": {"nameWithOwner": REPOSITORY,
+                                  "defaultBranchRef": {"name": "develop"}}}
     check(len(problems(fake_pr(closes=(), baseRefName="develop", **develop))) == 1
           and problems(fake_pr(closes=(), **develop)) == [],
           "the default branch is the repository's, not always main")
@@ -228,7 +230,37 @@ def test_dependencies() -> None:
                       "How it was checked": DESCRIPTION["How it was checked"]})
     check(problems(fake_pr(body=body), {60: "open", 93: "open", 94: "open"})
           == ["waits for #93, which is still open (listed under Depends on)"],
-          "only #N under Depends on counts: not owner/repo#N, and not #N in the next section")
+          "#N in the next section and another repository's owner/repo#N don't count")
+    listed_body = form_body(DESCRIPTION | {"Depends on": "#93"})
+    check(all(problems(fake_pr(body=listed_body + after), {4: "open", 93: "open"})
+              == ["waits for #93, which is still open (listed under Depends on)"]
+              for after in ("\n### Related\n\nThe same for issues: #4\n", "\n---\nPart of #4.\n")),
+          "Depends on ends at the next heading or --- line, so text after it doesn't count")
+    lines = ("Depends on #93;", "**Depends on:** #93", "### Depends on: #93", "- Depends on #93")
+    check(all(problems(fake_pr(body=f"{line}\n\n{form_body(DESCRIPTION)}"), {93: "open"})
+              == ["waits for #93, which is still open (listed under Depends on)"]
+              for line in lines),
+          "a line that starts with Depends on counts too, also in bold or as a heading")
+    links = ("https://github.com/supersonic-lumina/ENM156/pull/93, Supersonic-Lumina/ENM156#94, "
+             "not https://github.com/other/repo/pull/95 or other/repo#96")
+    check(problems(fake_pr(body=form_body(DESCRIPTION | {"Depends on": links})),
+                   {93: "open", 94: "open", 95: "open", 96: "open"})
+          == ["waits for #93, which is still open (listed under Depends on)",
+              "waits for #94, which is still open (listed under Depends on)"],
+          "a link to an issue or PR of this repository counts, and so does owner/repo#N, but "
+          "not another repository's")
+    not_listed = ("`#93` in code, https://example.com/docs/#94, #95a and a &#8594; b\n"
+                  "<!-- not #96 -->\n```\n#97\n```")
+    check(problems(fake_pr(body=form_body(DESCRIPTION | {"Depends on": not_listed})),
+                   {93: "open", 94: "open", 95: "open", 96: "open", 97: "open", 8594: "open"})
+          == [],
+          "#N in code, a comment, a link's anchor, an HTML entity or before a letter doesn't "
+          "count")
+    itself = form_body(DESCRIPTION
+                       | {"Depends on": "#93 goes in before this PR (#7).\n\nCloses #5"})
+    check(problems(fake_pr(closes=(), body=itself, **stacked_on(93)),
+                   {5: "open", 7: "open", 93: "done"}) == [],
+          "the PR doesn't wait for itself, or for an issue after a closing keyword like Closes")
 
     check(problems(fake_pr(**stacked_on(93)), {93: "open"})
           == ["waits for #93, which is still open (this PR is into its branch)"],

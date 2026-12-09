@@ -28,14 +28,20 @@ import re
 import sys
 from dataclasses import dataclass
 
-from descriptions import (PR_MIN_LENGTH, Field, Templates, find_problems, find_sections,
-                          load_pr_template, load_templates, normalize)
+from descriptions import (HEADING, HTML_COMMENT, PR_MIN_LENGTH, Field, Templates, find_problems,
+                          load_pr_template, load_templates, normalize, update_fence)
 from github_api import REPO, gh, sync_comment
 
 TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as in CONTRIBUTING.md
 TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>\d+)\)")
 DEPENDS_ON = "Depends on"  # the PR template's section for what has to be finished first
-REFERENCE = re.compile(r"(?<!\w)#(\d+)")  # #N, but not owner/repo#N
+# A line that lists dependencies: "Depends on #93", "**Depends on:** #93" or a heading
+DEPENDS_LINE = re.compile(rf" {{0,3}}(?:[-*+] +)?(?:#{{1,6}} +)?(?:\*\*|__)?{DEPENDS_ON}\b.*",
+                          re.IGNORECASE)
+THEMATIC_BREAK = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")  # ---, *** or ___
+CODE_SPAN = re.compile(r"`[^`\n]*`")
+# GitHub's closing keywords, right before a reference: "Closes #5" closes #5, it doesn't wait for it
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s*$", re.IGNORECASE)
 WONT_DO = ("wontfix", "duplicate", "invalid")  # labels of an issue that won't be worked on
 MARKER = "<!-- check_prs.py -->"  # starts this script's comments, so it can find them again
 # The states (see state_of) of a PR or issue that won't be finished, and how to say so
@@ -56,7 +62,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
       comments { totalCount }
       baseRefName
       baseRef { associatedPullRequests(states: OPEN, first: 10) { nodes { number } } }
-      baseRepository { defaultBranchRef { name } }
+      baseRepository { nameWithOwner defaultBranchRef { name } }
       closingIssuesReferences(first: 50) {
         nodes {
           number state issueType { name } body labels(first: 20) { nodes { name } }
@@ -105,7 +111,7 @@ def review(pr: dict, templates: Templates, pr_template: tuple[Field, ...],
     blocker = description_blocker(pr["body"], pr_template)
     if blocker:
         blockers.append(blocker)
-    for number, dependency in waits_for(pr, pr_template, into_default).items():
+    for number, dependency in waits_for(pr, into_default).items():
         blocker = dependency_blocker(number, dependency, states.get(number, "missing"))
         if blocker:
             blockers.append(blocker)
@@ -192,20 +198,19 @@ def description_blocker(body: str, pr_template: tuple[Field, ...]) -> Blocker | 
                    f"template say what goes in each.")
 
 
-def waits_for(pr: dict, pr_template: tuple[Field, ...],
-              into_default: bool) -> dict[int, Dependency]:
+def waits_for(pr: dict, into_default: bool) -> dict[int, Dependency]:
     """The PRs and issues that have to be finished before this PR is merged: the PR whose
     branch it's into, the ones listed under Depends on, and the ones that block an issue it
-    closes. The issues it closes itself are left out."""
+    closes. The PR itself and the issues it closes are left out."""
     dependencies: dict[int, Dependency] = {}  # the first reason found for each number
     if not into_default and pr["baseRef"]:  # an open PR from main isn't one to wait for
         for base in pr["baseRef"]["associatedPullRequests"]["nodes"]:
             dependencies.setdefault(base["number"], Dependency(
                 "this PR is into its branch", "change this PR's base branch"))
-    sections = find_sections(pr["body"], (field.label for field in pr_template))
-    for number in REFERENCE.findall(sections.get(normalize(DEPENDS_ON), "")):
-        dependencies.setdefault(int(number), Dependency(
-            "listed under Depends on", "take it out of Depends on"))
+    for number in listed_dependencies(pr["body"], pr["baseRepository"]["nameWithOwner"]):
+        if number != pr["number"]:
+            dependencies.setdefault(number, Dependency(
+                "listed under Depends on", "take it out of Depends on"))
     issues = pr["closingIssuesReferences"]["nodes"]
     for issue in issues:
         blocked = issue["number"]
@@ -216,6 +221,38 @@ def waits_for(pr: dict, pr_template: tuple[Field, ...],
     for issue in issues:
         dependencies.pop(issue["number"], None)
     return dependencies
+
+
+def listed_dependencies(body: str, repo: str) -> list[int]:
+    """The issues and PRs a description lists as ones to wait for, in order: those under its
+    Depends on heading, up to the next heading or --- line, and those on any line that
+    starts with "Depends on". Code blocks and HTML comments don't count."""
+    numbers: dict[int, None] = {}  # a dict keeps the order and drops repeats
+    in_section = False
+    fence = ""
+    for line in HTML_COMMENT.sub("", body).splitlines():
+        in_code = bool(fence)
+        fence = update_fence(fence, line)
+        if in_code or fence:
+            continue
+        listed = DEPENDS_LINE.fullmatch(line)
+        if HEADING.fullmatch(line) or THEMATIC_BREAK.fullmatch(line):
+            in_section = bool(listed)  # its own heading starts the section, any other ends it
+        if in_section or listed:
+            numbers |= dict.fromkeys(references(line, repo))
+    return list(numbers)
+
+
+def references(text: str, repo: str) -> list[int]:
+    """The issues and PRs of repo ("owner/name") that the text refers to the ways GitHub
+    links them: #N, owner/name#N, or a link to the issue or PR. One in a code span, or
+    right after a closing keyword like `Closes`, doesn't count."""
+    own = re.escape(repo)
+    reference = re.compile(rf"(?<![\w&/])#(\d+)(?!\w)|{own}#(\d+)(?!\w)"
+                           rf"|github\.com/{own}/(?:issues|pull)/(\d+)(?!\d)", re.IGNORECASE)
+    text = CODE_SPAN.sub("", text)
+    return [int(next(group for group in match.groups() if group))
+            for match in reference.finditer(text) if not CLOSES.search(text, 0, match.start())]
 
 
 def dependency_blocker(number: int, dependency: Dependency, state: str) -> Blocker | None:
