@@ -164,6 +164,14 @@ def test_sections() -> None:
               f"a heading in {way} doesn't count")
     check(find_problems(TASK, form_body(FILLED | {"Steps": "<!-- List the steps here -->"}))
           == [("Steps", "empty")], "a section with only an HTML comment is empty")
+    shown_ways = {"a sentence": "Hints start with <!-- and say Optional.",
+                  "a code span": "Write `<!--` to start a hint."}
+    for way, text in shown_ways.items():
+        body = form_body(FILLED | {"Steps": f"{STEPS}\n{text}",
+                                   "Done when": f"<!-- What done means -->\n{DONE}"})
+        check(find_problems(TASK, body) == [] and find_problems(TASK, body.replace("\n", "\r\n"))
+              == [], f"a <!-- in {way} that isn't closed in its paragraph doesn't hide the "
+                     f"headings after it, as GitHub shows it as text")
 
 
 def main() -> None:

@@ -32,7 +32,10 @@ PR_MIN_LENGTH = 20  # for each required section of a PR description
 
 HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*")  # group 1: its text
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")  # ``` or ~~~, then e.g. a language name
-HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+# A comment that starts a line may run over blank lines. One inside a paragraph has to end
+# in it, or GitHub shows the <!-- as text.
+HTML_COMMENT = re.compile(r"^ {0,3}<!--.*?-->|<!--(?:(?!\n[ \t\r]*\n).)*?-->",
+                          re.MULTILINE | re.DOTALL)
 
 
 @dataclass(frozen=True, slots=True)
