@@ -112,7 +112,7 @@ An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when 
 - closes an issue that's already closed, is labeled `wontfix`, `duplicate` or `invalid`, has open sub-issues the PR doesn't close too, has no type, or fails the [issue check](#issues)
 - has a title that doesn't follow the format above
 - is missing a required section of the template, or has one that's too short
-- is ready for review while a PR or issue it depends on isn't finished: one listed under Depends on, the PR whose branch it's into, or one listed under Blocked by in the sidebar of an issue it closes. A PR is finished once it's merged, and an issue once it's closed as completed
+- is ready for review while a PR or issue it depends on isn't finished: one listed under Depends on, the PR whose branch it's into, or one listed as Blocked by under Relationships in the sidebar of an issue it closes. A PR is finished once it's merged, and an issue once it's closed as completed
 
 A blocked PR gets a comment that lists what blocks it and how to fix each. The comment is kept up to date and goes away once nothing blocks the PR. Other changes, like fixing an issue the PR closes, linking one under Development or merging a PR it waits for, don't start the check again, so re-run it from the PR's Checks tab.
 

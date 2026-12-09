@@ -380,7 +380,8 @@ def test_dependencies() -> None:
     check([blocker.problem for blocker in found]
           == ["waits for #62, which was closed as not planned (it blocks #87, which this PR "
               "closes)"]
-          and "Blocked by in the sidebar of #87" in found[0].fix,
+          and found[0].fix == "Once this PR works without #62, remove it from Blocked by, "
+                              "under Relationships in the sidebar of #87.",
           "a blocking issue closed as not planned blocks the PR until it's removed from the "
           "issue's Blocked by")
     both = (fake_issue(61, blocked_by=(64,)), fake_issue(64))

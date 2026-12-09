@@ -250,7 +250,7 @@ def waits_for(pr: dict, into_default: bool) -> dict[int, Dependency]:
         for blocking in issue["blockedBy"]["nodes"]:
             dependencies.setdefault(blocking["number"], Dependency(
                 f"it blocks #{blocked}, which this PR closes",
-                f"remove it from Blocked by in the sidebar of #{blocked}"))
+                f"remove it from Blocked by, under Relationships in the sidebar of #{blocked}"))
     for issue in issues:
         dependencies.pop(issue["number"], None)
     return dependencies
