@@ -431,6 +431,12 @@ def test_dependencies() -> None:
     both = (fake_issue(61, blocked_by=(64,)), fake_issue(64))
     check(problems(fake_pr(closes=both), {61: "open", 64: "open"}) == [],
           "an issue the PR closes itself isn't waited for")
+    several = (fake_issue(87, blocked_by=(62, 63)), fake_issue(88, blocked_by=(65, 62)))
+    check(problems(fake_pr(closes=several), {62: "open", 63: "open", 65: "open"})
+          == ["waits for #62, which is still open (it blocks #87, which this PR closes)",
+              "waits for #63, which is still open (it blocks #87, which this PR closes)",
+              "waits for #65, which is still open (it blocks #88, which this PR closes)"],
+          "every issue that blocks one the PR closes is waited for, once each")
 
     check(DEPENDS_ON in [field.label for field in load_pr_template()],
           f"the real PR template has the {DEPENDS_ON} section this reads")
