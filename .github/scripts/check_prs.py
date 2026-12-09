@@ -5,6 +5,7 @@ missing. A PR has to:
 - close only issues that have a type and pass the issue check
 - have the title `type(scope): summary (#N)`, with a type from CONTRIBUTING.md and #N
   an issue it closes
+- have the required sections of the PR template in its description, none too short
 
 Only open PRs that are ready for review are checked.
 
@@ -19,7 +20,8 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-from descriptions import Templates, find_problems, load_templates, normalize
+from descriptions import (PR_MIN_LENGTH, Field, Templates, find_problems, load_pr_template,
+                          load_templates, normalize)
 
 TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as in CONTRIBUTING.md
 TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>\d+)\)")
@@ -30,6 +32,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
     pullRequest(number: $number) {
       number
       title
+      body
       state
       isDraft
       baseRefName
@@ -47,7 +50,7 @@ class Blocker:
     fix: str  # how to fix it
 
 
-def review(pr: dict, templates: Templates) -> list[Blocker]:
+def review(pr: dict, templates: Templates, pr_template: tuple[Field, ...]) -> list[Blocker]:
     """What keeps a PR, as fetch_pr returns it, from being merged."""
     blockers = []
     issues = pr["closingIssuesReferences"]["nodes"]
@@ -64,6 +67,9 @@ def review(pr: dict, templates: Templates) -> list[Blocker]:
     # Closes #N doesn't link a PR into another branch, so its title may name any issue
     closes = [issue["number"] for issue in issues] if into_default else []
     blockers += title_blockers(pr["title"], closes)
+    blocker = description_blocker(pr["body"], pr_template)
+    if blocker:
+        blockers.append(blocker)
     return blockers
 
 
@@ -77,11 +83,10 @@ def issue_blocker(issue: dict, templates: Templates) -> Blocker | None:
                        f"Give #{number} a type in its sidebar: the one whose form its "
                        f"description follows.")
     template = templates.get(normalize(issue_type))
-    problems = find_problems(template.fields, issue["body"] or "") if template else []
+    problems = find_problems(template.fields, issue["body"]) if template else []
     if not problems:
         return None
-    details = ", ".join(f"{label} ({why})" for label, why in problems)
-    return Blocker(f"closes #{number}, which fails the issue check: {details}",
+    return Blocker(f"closes #{number}, which fails the issue check: {summarize(problems)}",
                    f"Add what's missing to the description of #{number}, under the headings "
                    f"of the {template.name} form.")
 
@@ -108,6 +113,22 @@ def title_blockers(title: str, closes: list[int]) -> list[Blocker]:
     return blockers
 
 
+def description_blocker(body: str, pr_template: tuple[Field, ...]) -> Blocker | None:
+    """What's missing from the PR's description, if anything."""
+    problems = find_problems(pr_template, body)
+    if not problems:
+        return None
+    return Blocker(f"description doesn't follow the PR template: {summarize(problems)}",
+                   f"Each section needs a heading with its name, like `### {problems[0][0]}`, "
+                   f"and at least {PR_MIN_LENGTH} characters under it. The hints in the PR "
+                   f"template say what goes in each.")
+
+
+def summarize(problems: list[tuple[str, str]]) -> str:
+    """Sections and what's wrong with them, like "Steps (missing), Done when (empty)"."""
+    return ", ".join(f"{label} ({why})" for label, why in problems)
+
+
 def gh(*args: str) -> str:
     """Run the GitHub CLI and return what it prints. Its errors go straight to the terminal."""
     result = subprocess.run(["gh", *args], check=True, stdout=subprocess.PIPE, encoding="utf-8")
@@ -122,13 +143,13 @@ def fetch_pr(number: int) -> dict:
     return json.loads(output)["data"]["repository"]["pullRequest"]
 
 
-def check_pr(pr: dict, templates: Templates) -> bool:
+def check_pr(pr: dict, templates: Templates, pr_template: tuple[Field, ...]) -> bool:
     """Print a line about the PR and what blocks it. Returns whether anything does."""
     if pr["state"] != "OPEN" or pr["isDraft"]:
         why = "draft" if pr["state"] == "OPEN" else pr["state"].lower()
         print(f"#{pr['number']} skipped: {why}")
         return False
-    blockers = review(pr, templates)
+    blockers = review(pr, templates, pr_template)
     print(f"#{pr['number']} " + ("; ".join(blocker.problem for blocker in blockers) or "ok"))
     return bool(blockers)
 
@@ -138,8 +159,8 @@ def main() -> None:
                                                  "and says why.")
     parser.add_argument("numbers", nargs="+", type=int, help="the PRs to check")
     args = parser.parse_args()
-    templates = load_templates()
-    blocked = sum(check_pr(fetch_pr(number), templates) for number in args.numbers)
+    templates, pr_template = load_templates(), load_pr_template()
+    blocked = sum(check_pr(fetch_pr(number), templates, pr_template) for number in args.numbers)
     print(f"\n{blocked} of {len(args.numbers)} PRs are blocked.")
     sys.exit(1 if blocked else 0)
 

@@ -6,6 +6,7 @@ PRs it skips.
 - Each issue it closes has to have a type and pass the issue check
 - Its title has to be `type(scope): summary (#N)`, with a type CONTRIBUTING lists and #N
   an issue it closes
+- Its description has to have the required sections of the PR template, none too short
 
   .venv/bin/python tests/test_check_prs.py
 """
@@ -16,12 +17,16 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from check_prs import TYPES, check_pr, review  # noqa: E402
-from descriptions import ROOT, Template  # noqa: E402
+from check_prs import TYPES, Blocker, check_pr, review  # noqa: E402
+from descriptions import PR_MIN_LENGTH, ROOT, Field, Template  # noqa: E402
 # tests/ is on the path: this file's folder
 from fake_issues import FILLED, TASK, form_body  # noqa: E402
 
 TEMPLATES = {"task": Template("Task", "task.yml", TASK)}
+PR_TEMPLATE = (Field("Changes", True, PR_MIN_LENGTH),
+               Field("How it was checked", True, PR_MIN_LENGTH), Field("Depends on", False, 1))
+DESCRIPTION = {"Changes": "Checks each PR's description.",
+               "How it was checked": "Ran tests/test_check_prs.py."}
 
 failures: list[str] = []
 
@@ -33,30 +38,35 @@ def check(ok: bool, what: str) -> None:
 
 
 def fake_issue(number: int = 5, issue_type: str | None = "Task",
-               body: str | None = form_body(FILLED)) -> dict:
+               body: str = form_body(FILLED)) -> dict:
     """An issue a PR closes, as fetch_pr returns it: a filled-in Task unless the arguments
-    say otherwise. GitHub gives null for no type, and for an empty description."""
+    say otherwise. GitHub gives null for no type."""
     return {"number": number, "issueType": issue_type and {"name": issue_type}, "body": body}
 
 
 def fake_pr(closes: tuple[dict, ...] | None = None, **fields) -> dict:
-    """A PR as fetch_pr returns it: open, ready for review, into main and closing a
-    filled-in Task, #5, unless the arguments say otherwise. Its title ends with the
-    first issue it closes."""
+    """A PR as fetch_pr returns it: open, ready for review, into main, closing a filled-in
+    Task, #5, and with the PR template filled in, unless the arguments say otherwise. Its
+    title ends with the first issue it closes."""
     issues = [fake_issue()] if closes is None else list(closes)
     title = f"ci(PRs): check each PR (#{issues[0]['number'] if issues else 5})"
-    return {"number": 7, "title": title, "state": "OPEN", "isDraft": False, "baseRefName": "main",
+    return {"number": 7, "title": title, "body": form_body(DESCRIPTION), "state": "OPEN",
+            "isDraft": False, "baseRefName": "main",
             "baseRepository": {"defaultBranchRef": {"name": "main"}},
             "closingIssuesReferences": {"nodes": issues}, **fields}
 
 
+def blockers_for(pr: dict) -> list[Blocker]:
+    return review(pr, TEMPLATES, PR_TEMPLATE)
+
+
 def problems(pr: dict) -> list[str]:
-    return [blocker.problem for blocker in review(pr, TEMPLATES)]
+    return [blocker.problem for blocker in blockers_for(pr)]
 
 
 def test_issue_links() -> None:
-    check(review(fake_pr(), TEMPLATES) == [], "a PR into main that closes an issue passes")
-    blockers = review(fake_pr(closes=()), TEMPLATES)
+    check(blockers_for(fake_pr()) == [], "a PR into main that closes an issue passes")
+    blockers = blockers_for(fake_pr(closes=()))
     check([blocker.problem for blocker in blockers] == ["closes no issue"]
           and "`Closes #N`" in blockers[0].fix,
           "a PR into main that closes no issue is blocked, and told to add `Closes #N`")
@@ -70,23 +80,23 @@ def test_issue_links() -> None:
 
 
 def test_closed_issues() -> None:
-    blockers = review(fake_pr(closes=(fake_issue(62, issue_type=None),)), TEMPLATES)
+    blockers = blockers_for(fake_pr(closes=(fake_issue(62, issue_type=None),)))
     check([blocker.problem for blocker in blockers] == ["closes #62, which has no type"]
           and "sidebar" in blockers[0].fix,
           "an issue without a type blocks the PR, and the fix says where to set one")
 
     short = fake_issue(62, body=form_body(FILLED | {"Context": "Too short"}))
-    blockers = review(fake_pr(closes=(short,)), TEMPLATES)
+    blockers = blockers_for(fake_pr(closes=(short,)))
     check([blocker.problem for blocker in blockers]
           == ["closes #62, which fails the issue check: Context (9 characters, needs at least 10)"]
           and "Task form" in blockers[0].fix,
           "an issue that fails the issue check blocks the PR, with what's wrong and which form "
           "to follow")
-    check(problems(fake_pr(closes=(fake_issue(62, body=None),)))
+    check(problems(fake_pr(closes=(fake_issue(62, body=""),)))
           == ["closes #62, which fails the issue check: Context (missing), Steps (missing), "
               "Done when (missing)"],
           "an issue without a description misses every section")
-    check(problems(fake_pr(closes=(fake_issue(62, issue_type="Epic", body=None),))) == [],
+    check(problems(fake_pr(closes=(fake_issue(62, issue_type="Epic", body=""),))) == [],
           "an issue whose type has no form passes, as the issue check skips it too")
 
     two = (fake_issue(5), fake_issue(62, issue_type=None))
@@ -104,7 +114,7 @@ def test_title() -> None:
               "ci(PRs): check each PR", "ci(PRs): check each PR (#5), WIP")
     check(all(problems(fake_pr(title=title)) == [wrong_format] for title in titles),
           "a title without a type, scope, summary or (#N) at the end is blocked")
-    fix = review(fake_pr(title=titles[0]), TEMPLATES)[0].fix
+    fix = blockers_for(fake_pr(title=titles[0]))[0].fix
     check(all(kind in fix for kind in TYPES), "the fix for the format lists the types")
 
     check(problems(fake_pr(title="style(PRs): check each PR (#5)"))
@@ -116,7 +126,7 @@ def test_title() -> None:
     check(set(listed) == set(TYPES),
           f"the types are the ones CONTRIBUTING lists: {', '.join(listed)}")
 
-    blockers = review(fake_pr(title="ci(PRs): check each PR (#6)"), TEMPLATES)
+    blockers = blockers_for(fake_pr(title="ci(PRs): check each PR (#6)"))
     check([blocker.problem for blocker in blockers]
           == ["title ends with #6, which the PR doesn't close"]
           and "(#5)" in blockers[0].fix,
@@ -136,12 +146,28 @@ def test_title() -> None:
           "a PR into another branch needs the format too, as its title reaches main in the end")
 
 
+def test_description() -> None:
+    check(problems(fake_pr()) == [],
+          "a description with the required sections passes, and optional ones can be left out")
+    found = blockers_for(fake_pr(body=form_body({"Changes": "Too short"})))
+    check([blocker.problem for blocker in found]
+          == ["description doesn't follow the PR template: Changes (9 characters, needs at least "
+              f"{PR_MIN_LENGTH}), How it was checked (missing)"]
+          and "`### Changes`" in found[0].fix,
+          "a description with a section missing or too short is blocked, and the fix shows the "
+          "heading to use")
+    check(problems(fake_pr(body="", baseRefName="refactor/90-shared-description-parser"))
+          == ["description doesn't follow the PR template: Changes (missing), How it was checked "
+              "(missing)"],
+          "a PR into another branch needs a description too")
+
+
 def test_check_pr() -> None:
     def run(pr: dict) -> tuple[bool, str]:
         """What check_pr returns for the PR, and what it prints."""
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            blocked = check_pr(pr, TEMPLATES)
+            blocked = check_pr(pr, TEMPLATES, PR_TEMPLATE)
         return blocked, out.getvalue()
 
     check(run(fake_pr()) == (False, "#7 ok\n"), "a PR with no blockers passes")
@@ -162,6 +188,7 @@ def main() -> None:
     test_issue_links()
     test_closed_issues()
     test_title()
+    test_description()
     test_check_pr()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
