@@ -106,13 +106,20 @@ The type is one of the [branch types](#branch-types), and the scope is the part 
 
 ### PR check
 
-An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when a PR is opened, reopened or marked ready, and when its title, description, base branch or commits change. A PR into main can't be merged until it passes. Drafts and PRs with merge conflicts aren't checked. It blocks a PR that:
+An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when a PR is opened, reopened or marked ready, and when its title, description, base branch or commits change. A PR into main can't be merged until it passes. Drafts and PRs with merge conflicts aren't checked.
+
+The check blocks a PR that:
 
 - is into main and closes no issue
 - closes an issue that's already closed, is labeled `wontfix`, `duplicate` or `invalid`, has open sub-issues the PR doesn't close too, has no type, or fails the [issue check](#issues)
 - has a title that doesn't follow the format above
-- is missing a required section of the template, or has one that's too short
-- is ready for review while a PR or issue it depends on isn't finished: one listed under Depends on, the PR whose branch it's into, or one listed as Blocked by under Relationships in the sidebar of an issue it closes. A PR is finished once it's merged, and an issue once it's closed as completed
+- is missing a required section of the template, or has one with fewer than 20 characters
+- waits for a PR or issue that isn't finished. A PR waits for:
+  - the PR whose branch it's into
+  - the PRs and issues listed under Depends on
+  - the issues listed as Blocked by under Relationships in the sidebar of an issue it closes
+
+A PR is finished once it's merged. An issue is finished once it's closed, unless it was closed as not planned or as a duplicate.
 
 A blocked PR gets a comment that lists what blocks it and how to fix each. The check updates the comment each time it runs, and deletes it once nothing blocks the PR. Other changes, like editing an issue the PR closes, linking one under Development or merging a PR it waits for, don't start the check, so re-run it from the PR's Checks tab. If you can't, turn the PR into a draft and back.
 
