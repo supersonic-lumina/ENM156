@@ -163,10 +163,20 @@ def test_issue_state() -> None:
 
 def test_title() -> None:
     wrong_format = "title isn't `type(scope): summary (#N)`"
-    titles = ("Ci/5 pr template and check", "ci: check each PR (#5)", "ci(PRs): (#5)",
-              "ci(PRs): check each PR", "ci(PRs): check each PR (#5), WIP")
+    titles = ("Ci/5 pr template and check", "ci(PRs): (#5)", "ci(PRs): check each PR",
+              "ci(PRs): check each PR (#5), WIP", "ci(PRs):check each PR (#5)",
+              "ci(PRs): check each PR(#5)")
     check(all(problems(fake_pr(title=title)) == [wrong_format] for title in titles),
-          "a title without a type, scope, summary or (#N) at the end is blocked")
+          "a title without a type, summary or (#N) at the end, or the spaces between them, is "
+          "blocked")
+    found = blockers_for(fake_pr(title="feat: live demo (#5)"))
+    check([blocker.problem for blocker in found] == ["title has no scope"]
+          and "`feat(scope): live demo (#5)`" in found[0].fix,
+          "so is one without a scope, and the fix shows the title with one")
+    check(problems(fake_pr(title="Feat: live demo (#6)"))
+          == ["title has no scope", "title's type `Feat` isn't one CONTRIBUTING lists",
+              "title ends with #6, which the PR doesn't close"],
+          "a title without a scope is checked for the rest too")
     odd = ("ci( ): check each PR (#5)", "ci(PRs):    (#5)", "ci(PRs): check each PR (#５)")
     check(all(problems(fake_pr(title=title)) == [wrong_format] for title in odd),
           "so is one with a blank scope or summary, or #N in other digits than 0-9")
@@ -175,7 +185,8 @@ def test_title() -> None:
 
     check(problems(fake_pr(title="style(PRs): check each PR (#5)"))
           == ["title's type `style` isn't one CONTRIBUTING lists"]
-          and len(problems(fake_pr(title="Ci(PRs): check each PR (#5)"))) == 1,
+          and problems(fake_pr(title="Ci(PRs): check each PR (#5)"))
+          == ["title's type `Ci` isn't one CONTRIBUTING lists"],
           "a type CONTRIBUTING doesn't list is blocked, and so is a listed one in capitals")
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
     listed = re.findall(r"^\| \*\*(\w+)\*\* \|", contributing, re.MULTILINE)
@@ -194,12 +205,21 @@ def test_title() -> None:
           "a PR that closes several issues may end its title with any of them")
     check(problems(fake_pr(closes=(), title="ci(PRs): check each PR (#6)")) == ["closes no issue"],
           "a PR that closes no issue isn't told its title names the wrong one too")
+    own = "title ends with this PR's own number, #7"
+    blockers = blockers_for(fake_pr(title="ci(PRs): check each PR (#7)"))
+    check([blocker.problem for blocker in blockers] == [own]
+          and blockers[0].fix == "End the title with (#5) instead.",
+          "a title that ends with the PR's own number is blocked, and the fix names the issue")
 
     stacked = {"baseRefName": "refactor/90-shared-description-parser"}
     check(problems(fake_pr(title="ci(PRs): check each PR (#6)", **stacked)) == [],
           "a PR into another branch may end its title with an issue it doesn't link yet")
     check(problems(fake_pr(title=titles[0], **stacked)) == [wrong_format],
           "a PR into another branch needs the format too, as its title reaches main in the end")
+    blockers = blockers_for(fake_pr(title="ci(PRs): check each PR (#7)", **stacked))
+    check([blocker.problem for blocker in blockers] == [own]
+          and "the number of the issue this PR closes" in blockers[0].fix,
+          "and can't end with its own number either")
 
 
 def test_description() -> None:

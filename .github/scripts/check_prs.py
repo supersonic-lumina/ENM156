@@ -34,8 +34,10 @@ from descriptions import (HEADING, HTML_COMMENT, PR_MIN_LENGTH, Field, Templates
 from github_api import REPO, fetch_all, gh, sync_comment
 
 TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as in CONTRIBUTING.md
-# [0-9], not \d: \d also matches other digits, like ５, which GitHub doesn't take as a number
-TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>[0-9]+)\)")
+# The scope may be left out here, so a title without one gets its own message. [0-9], not \d:
+# \d also matches other digits, like ５, which GitHub doesn't take as a number.
+TITLE = re.compile(r"(?P<type>\w+)(?:\((?P<scope>[^()]*[^\s()][^()]*)\))?: "
+                   r"(?P<summary>.*\S.*) \(#(?P<issue>[0-9]+)\)")
 DEPENDS_ON = "Depends on"  # the PR template's section for what has to be finished first
 # A line that lists dependencies: "Depends on #93", "- [ ] Depends on #93", "**Depends on:**
 # #93" or a heading
@@ -112,7 +114,7 @@ def review(pr: dict, templates: Templates, pr_template: tuple[Field, ...],
             blockers.append(blocker)
     # Closes #N doesn't link a PR into another branch, so its title may name any issue
     closes = [issue["number"] for issue in issues] if into_default else []
-    blockers += title_blockers(pr["title"], closes)
+    blockers += title_blockers(pr["title"], closes, pr["number"])
     blocker = description_blocker(pr["body"], pr_template)
     if blocker:
         blockers.append(blocker)
@@ -170,10 +172,11 @@ def issue_blocker(issue: dict, templates: Templates) -> Blocker | None:
                    f"of the {template.name} form.")
 
 
-def title_blockers(title: str, closes: list[int]) -> list[Blocker]:
-    """What's wrong with the PR's title. Its #N has to be one of closes, unless that's empty."""
+def title_blockers(title: str, closes: list[int], own: int) -> list[Blocker]:
+    """What's wrong with the title of PR #own. Its #N has to be one of closes, unless that's
+    empty, and can't be own."""
     match = TITLE.fullmatch(title)
-    if not match or match["scope"].isspace() or match["summary"].isspace():
+    if not match:
         return [Blocker("title isn't `type(scope): summary (#N)`",
                         f"Change the title to `type(scope): summary (#N)`, like "
                         f"`feat(train): add optional gradient clipping (#16)`. The type is one of: "
@@ -181,11 +184,20 @@ def title_blockers(title: str, closes: list[int]) -> list[Blocker]:
                         f"and #N is the issue it closes.")]
     blockers = []
     kind, number = match["type"], int(match["issue"])
+    if not match["scope"]:
+        blockers.append(Blocker("title has no scope",
+                                f"Add the part of the project this PR changes after the type, "
+                                f"like `{kind}(scope): {match['summary']} (#{number})`."))
     if kind not in TYPES:
         blockers.append(Blocker(f"title's type `{kind}` isn't one CONTRIBUTING lists",
                                 f"Change `{kind}` to one of: {', '.join(TYPES)}."))
-    if closes and number not in closes:
-        instead = " or ".join(f"(#{issue})" for issue in closes)
+    instead = " or ".join(f"(#{issue})" for issue in closes)
+    if number == own:
+        blockers.append(Blocker(f"title ends with this PR's own number, #{number}",
+                                f"End the title with {instead} instead." if closes else
+                                "End the title with the number of the issue this PR closes "
+                                "instead."))
+    elif closes and number not in closes:
         blockers.append(Blocker(f"title ends with #{number}, which the PR doesn't close",
                                 f"End the title with {instead} instead, or add "
                                 f"`Closes #{number}` to the description."))
