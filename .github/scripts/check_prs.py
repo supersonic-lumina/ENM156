@@ -2,6 +2,8 @@
 Checks a PR for what it needs before it can be merged, and fails if something is
 missing. A PR has to:
 - close an issue: `Closes #N` in its description, or an issue linked under Development
+- close only open issues, none labeled wontfix, duplicate or invalid, and none with open
+  sub-issues it doesn't close too
 - close only issues that have a type and pass the issue check
 - have the title `type(scope): summary (#N)`, with a type from CONTRIBUTING.md and #N
   an issue it closes
@@ -29,6 +31,7 @@ TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as
 TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>\d+)\)")
 DEPENDS_ON = "Depends on"  # the PR template's section for what has to be finished first
 REFERENCE = re.compile(r"(?<!\w)#(\d+)")  # #N, but not owner/repo#N
+WONT_DO = ("wontfix", "duplicate", "invalid")  # labels of an issue that won't be worked on
 # The states (see state_of) of a PR or issue that won't be finished, and how to say so
 UNFINISHED = {"unmerged": "was closed without being merged",
               "not_planned": "was closed as not planned",
@@ -48,7 +51,11 @@ query($owner: String!, $repo: String!, $number: Int!) {
       baseRef { associatedPullRequests(states: OPEN, first: 10) { nodes { number } } }
       baseRepository { defaultBranchRef { name } }
       closingIssuesReferences(first: 50) {
-        nodes { number issueType { name } body blockedBy(first: 50) { nodes { number } } }
+        nodes {
+          number state issueType { name } body labels(first: 20) { nodes { name } }
+          blockedBy(first: 50) { nodes { number } }
+          subIssues(first: 50) { nodes { number state labels(first: 20) { nodes { name } } } }
+        }
       }
     }
   }
@@ -80,8 +87,9 @@ def review(pr: dict, templates: Templates, pr_template: tuple[Field, ...],
             "closes no issue",
             "Add `Closes #N` to the description, where #N is the issue this PR resolves. "
             "If there's no issue for it yet, create one."))
+    linked = {issue["number"] for issue in issues}
     for issue in issues:
-        blocker = issue_blocker(issue, templates)
+        blocker = closing_blocker(issue, linked) or issue_blocker(issue, templates)
         if blocker:
             blockers.append(blocker)
     # Closes #N doesn't link a PR into another branch, so its title may name any issue
@@ -95,6 +103,35 @@ def review(pr: dict, templates: Templates, pr_template: tuple[Field, ...],
         if blocker:
             blockers.append(blocker)
     return blockers
+
+
+def closing_blocker(issue: dict, linked: set[int]) -> Blocker | None:
+    """Why the PR can't close this issue, if it can't: the issue is closed already, is
+    labeled as one that won't be worked on, or has open sub-issues the PR doesn't close too.
+    linked are all the issues the PR closes."""
+    number = issue["number"]
+    if issue["state"] == "CLOSED":
+        return Blocker(f"closes #{number}, which is already closed",
+                       f"Link the issue this PR resolves instead, or reopen #{number} if it "
+                       f"isn't done.")
+    label = wont_do_label(issue)
+    if label:
+        return Blocker(f"closes #{number}, which is labeled {label}",
+                       f"Link the issue this PR resolves instead, or remove the label from "
+                       f"#{number} if it should be done after all.")
+    left = [f"#{sub['number']}" for sub in issue["subIssues"]["nodes"]
+            if sub["state"] == "OPEN" and not wont_do_label(sub) and sub["number"] not in linked]
+    if left:
+        return Blocker(f"closes #{number}, which still has open sub-issues: {', '.join(left)}",
+                       f"Close them first or in this PR too, or link the sub-issue this PR "
+                       f"resolves instead of #{number}.")
+    return None
+
+
+def wont_do_label(issue: dict) -> str | None:
+    """The label that says the issue won't be worked on, if it has one."""
+    names = (label["name"] for label in issue["labels"]["nodes"])
+    return next((name for name in names if name in WONT_DO), None)
 
 
 def issue_blocker(issue: dict, templates: Templates) -> Blocker | None:

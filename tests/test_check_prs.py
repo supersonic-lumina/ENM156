@@ -3,6 +3,8 @@ Checks .github/scripts/check_prs.py: what blocks a PR from being merged, and whi
 PRs it skips.
 
 - Each PR into main has to have a linked issue
+- Each issue it closes has to be open, not labeled wontfix, duplicate or invalid, and
+  without open sub-issues the PR doesn't close too
 - Each issue it closes has to have a type and pass the issue check
 - Its title has to be `type(scope): summary (#N)`, with a type CONTRIBUTING lists and #N
   an issue it closes
@@ -40,11 +42,15 @@ def check(ok: bool, what: str) -> None:
 
 
 def fake_issue(number: int = 5, issue_type: str | None = "Task",
-               body: str = form_body(FILLED), blocked_by: tuple[int, ...] = ()) -> dict:
-    """An issue a PR closes, as fetch_pr returns it: a filled-in Task unless the arguments
-    say otherwise. GitHub gives null for no type."""
-    return {"number": number, "issueType": issue_type and {"name": issue_type}, "body": body,
-            "blockedBy": {"nodes": [{"number": other} for other in blocked_by]}}
+               body: str = form_body(FILLED), blocked_by: tuple[int, ...] = (),
+               state: str = "OPEN", labels: tuple[str, ...] = (),
+               sub_issues: tuple[dict, ...] = ()) -> dict:
+    """An issue a PR closes, as fetch_pr returns it: an open, filled-in Task unless the
+    arguments say otherwise. GitHub gives null for no type."""
+    return {"number": number, "state": state, "issueType": issue_type and {"name": issue_type},
+            "body": body, "labels": {"nodes": [{"name": name} for name in labels]},
+            "blockedBy": {"nodes": [{"number": other} for other in blocked_by]},
+            "subIssues": {"nodes": list(sub_issues)}}
 
 
 def fake_pr(closes: tuple[dict, ...] | None = None, **fields) -> dict:
@@ -117,6 +123,29 @@ def test_closed_issues() -> None:
                       baseRefName="refactor/90-shared-description-parser")
     check(problems(stacked) == ["closes #62, which has no type"],
           "an issue linked by hand to a PR into another branch is checked too")
+
+
+def test_issue_state() -> None:
+    found = blockers_for(fake_pr(closes=(fake_issue(62, state="CLOSED", issue_type=None),)))
+    check([blocker.problem for blocker in found] == ["closes #62, which is already closed"]
+          and "reopen #62" in found[0].fix,
+          "an issue that's already closed blocks the PR, whatever else is wrong with it")
+    check(all(problems(fake_pr(closes=(fake_issue(62, labels=("bug", label)),)))
+              == [f"closes #62, which is labeled {label}"]
+              for label in ("wontfix", "duplicate", "invalid"))
+          and problems(fake_pr(closes=(fake_issue(62, labels=("bug", "question")),))) == [],
+          "so does one labeled wontfix, duplicate or invalid, but other labels are fine")
+
+    parent = fake_issue(52, sub_issues=(fake_issue(96), fake_issue(97)))
+    found = blockers_for(fake_pr(closes=(parent,)))
+    check([blocker.problem for blocker in found]
+          == ["closes #52, which still has open sub-issues: #96, #97"]
+          and "instead of #52" in found[0].fix,
+          "an issue with open sub-issues blocks the PR")
+    finished = fake_issue(52, sub_issues=(fake_issue(96, state="CLOSED"),
+                                          fake_issue(97, labels=("wontfix",)), fake_issue(98)))
+    check(problems(fake_pr(closes=(finished, fake_issue(98)))) == [],
+          "sub-issues that are closed, labeled wontfix or closed by the PR too don't count")
 
 
 def test_title() -> None:
@@ -273,6 +302,7 @@ def test_check_pr() -> None:
 def main() -> None:
     test_issue_links()
     test_closed_issues()
+    test_issue_state()
     test_title()
     test_description()
     test_dependencies()
