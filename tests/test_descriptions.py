@@ -110,7 +110,9 @@ def test_pr_template() -> None:
 
     fields = load_pr_template()
     required = [field.label for field in fields if field.required]
-    check(bool(required), "the real PR template has required sections")
+    check(required == ["Changes", "How it was checked"],
+          "the real PR template's required sections are Changes and How it was checked, as "
+          "CONTRIBUTING says")
     check(find_problems(fields, PR_TEMPLATE_FILE.read_text())
           == [(label, "empty") for label in required],
           "the real PR template, left untouched, has every required section empty")
