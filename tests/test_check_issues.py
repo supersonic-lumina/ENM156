@@ -1,6 +1,7 @@
 """
 Checks .github/scripts/check_issues.py: the comment and log line it makes for an
-issue, skipping deleted issues, and listing the open ones.
+issue, the calls that add its label and comment, skipping deleted issues, and listing the
+open ones.
 
   .venv/bin/python tests/test_check_issues.py
 """
@@ -13,7 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from check_issues import MARKER, fetch_issue, fetch_open_issues, review  # noqa: E402
+from check_issues import (LABEL, MARKER, check_issue, fetch_issue,  # noqa: E402
+                          fetch_open_issues, review)
 from descriptions import Template  # noqa: E402
 # tests/ is on the path: this file's folder
 from fake_issues import FILLED, TASK, form_body  # noqa: E402
@@ -55,6 +57,41 @@ def test_review() -> None:
           "the comment starts with the marker, links the template and lists every problem")
 
 
+def test_check_issue() -> None:
+    """gh is replaced twice: check_issues.py adds the label itself, and github_api.py posts
+    the comment."""
+    templates = {"task": Template("Task", "task.yml", TASK)}
+    issue = {"number": 6, "state": "open", "type": {"name": "Task"},
+             "body": "### Context\n\nToo short", "labels": [], "comments": 3,
+             "html_url": "https://github.com/owner/repo/issues/6"}
+    comment, _ = review(issue, templates)
+
+    def run(dry_run: bool) -> tuple[bool, str, mock.Mock, mock.Mock, mock.Mock]:
+        """What check_issue returns and prints, and the mocks: of find_comment, and of gh
+        for the label and for the comment."""
+        out = io.StringIO()
+        with (mock.patch("check_issues.gh", return_value=f"{LABEL}\n") as label_gh,
+              mock.patch("github_api.find_comment", return_value=None) as find,
+              mock.patch("github_api.gh") as comment_gh, contextlib.redirect_stdout(out)):
+            changed = check_issue(issue, templates, dry_run)
+        return changed, out.getvalue(), find, label_gh, comment_gh
+
+    changed, line, find, label_gh, comment_gh = run(dry_run=False)
+    check(changed and line.endswith(" -> add label, post comment\n"),
+          "an issue that misses sections gets the label and a comment, and the log says so")
+    check(find.call_args == mock.call(6, 3, MARKER)
+          and comment_gh.call_args_list
+          == [mock.call("api", "repos/{owner}/{repo}/issues/6/comments", "-f", f"body={comment}")],
+          "its comment is looked for by this script's marker, and posted")
+    check(label_gh.call_args
+          == mock.call("api", "repos/{owner}/{repo}/issues/6/labels", "-f", f"labels[]={LABEL}"),
+          "the label is added")
+    changed, line, find, label_gh, comment_gh = run(dry_run=True)
+    check(changed and line.endswith(" -> add label, post comment\n")
+          and not label_gh.called and not comment_gh.called,
+          "a dry run says the same, without calling gh")
+
+
 def test_fetch_issue() -> None:
     """gh is replaced by what it gives back: its exit status, the response on stdout and,
     on an error, its message on stderr."""
@@ -94,6 +131,7 @@ def test_fetch_open_issues() -> None:
 
 def main() -> None:
     test_review()
+    test_check_issue()
     test_fetch_issue()
     test_fetch_open_issues()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
