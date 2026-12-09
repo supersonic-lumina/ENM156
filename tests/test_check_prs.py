@@ -23,8 +23,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
-from check_prs import (DEPENDS_ON, MARKER, TYPES, Blocker, check_pr, comment_text,  # noqa: E402
-                       fetch_pr, fetch_states, review, state_of)
+from check_prs import (DEPENDS_ON, MARKER, QUERY, TYPES, Blocker, check_pr,  # noqa: E402
+                       comment_text, fetch_open_prs, fetch_pr, fetch_states, review, state_of)
 from check_prs import main as check_prs_main  # noqa: E402
 from descriptions import PR_MIN_LENGTH, ROOT, Field, Template, load_pr_template  # noqa: E402
 # tests/ is on the path: this file's folder
@@ -84,6 +84,30 @@ def stacked_on(number: int) -> dict:
     """The fields of a PR into the branch of PR #number."""
     return {"baseRefName": "refactor/90-shared-description-parser",
             "baseRef": {"associatedPullRequests": {"nodes": [{"number": number}]}}}
+
+
+def requested(query: str) -> dict:
+    """The fields a GraphQL query asks for, nested as in the answer, like
+    {"number": {}, "baseRef": {"associatedPullRequests": {"nodes": {"number": {}}}}}."""
+    text = re.sub(r"\([^)]*\)", "", re.sub(r"#.*", "", query))  # without comments or arguments
+    fields: dict = {}
+    path, last = [fields], ""
+    for token in re.findall(r"[{}]|\w+", text):
+        if token == "{":
+            path.append(path[-1][last])
+        elif token == "}":
+            path.pop()
+        else:
+            path[-1][token] = {}
+            last = token
+    return fields
+
+
+def answered(value: object) -> dict:
+    """The fields in a fake answer, nested like those of requested: a list as its first item."""
+    if isinstance(value, list):
+        return answered(value[0]) if value else {}
+    return {key: answered(item) for key, item in value.items()} if isinstance(value, dict) else {}
 
 
 def blockers_for(pr: dict, states: dict[int, str] | None = None) -> list[Blocker]:
@@ -510,10 +534,25 @@ def test_fetch_pr() -> None:
     answer = json.dumps({"data": {"repository": {"pullRequest": {"number": 94}}}})
     with mock.patch("check_prs.gh", return_value=answer) as gh:
         pr = fetch_pr(94)
-    check(pr == {"number": 94} and gh.call_args.args[:2] == ("api", "graphql")
-          and gh.call_args.args[-6:] == ("-F", "owner={owner}", "-F", "repo={repo}",
-                                         "-F", "number=94"),
+    check(pr == {"number": 94}
+          and gh.call_args.args == ("api", "graphql", "-f", f"query={QUERY}",
+                                    "-F", "owner={owner}", "-F", "repo={repo}", "-F", "number=94"),
           "the PR is fetched by number, with -F so gh fills in the repository and sends a number")
+    full = fake_pr(closes=(fake_issue(labels=("bug",), blocked_by=(62,),
+                                      sub_issues=(fake_sub_issue(96, labels=("bug",)),)),),
+                   **stacked_on(93))
+    check(answered(full) == requested(QUERY)["query"]["repository"]["pullRequest"],
+          "the fake PRs have the fields QUERY asks for, so no test passes with one it doesn't")
+
+
+def test_fetch_open_prs() -> None:
+    with mock.patch("check_prs.gh", return_value="94\n7\n93\n") as gh:
+        numbers = fetch_open_prs()
+    check(numbers == [7, 93, 94]
+          and gh.call_args == mock.call("api", "--paginate",
+                                        "repos/{owner}/{repo}/pulls?state=open&per_page=100",
+                                        "--jq", ".[].number"),
+          "the open PRs are fetched from every page, and checked in order of number")
 
 
 def test_main() -> None:
@@ -559,6 +598,7 @@ def main() -> None:
     test_comment()
     test_check_pr()
     test_fetch_pr()
+    test_fetch_open_prs()
     test_main()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
