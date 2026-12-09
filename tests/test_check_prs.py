@@ -223,9 +223,10 @@ def test_dependencies() -> None:
     found = blockers_for(listed, {93: "open"})
     check([blocker.problem for blocker in found]
           == ["waits for #93, which is still open (listed under Depends on)"]
-          and "draft" in found[0].fix,
+          and found[0].fix == "Convert this PR to a draft until #93 is finished, or if this PR "
+                              "doesn't need it, take it out of Depends on.",
           "an open PR or issue listed under Depends on blocks the PR, and the fix says to make it "
-          "a draft")
+          "a draft, or to unlist it")
     check(problems(listed, {93: "done"}) == [], "once that one is finished, the PR passes")
     found = blockers_for(listed, {93: "unmerged"})
     check([blocker.problem for blocker in found]

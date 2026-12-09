@@ -267,7 +267,8 @@ def dependency_blocker(number: int, dependency: Dependency, state: str) -> Block
         return None
     if state == "open":
         return Blocker(f"waits for #{number}, which is still open ({dependency.why})",
-                       f"Convert this PR to a draft until #{number} is closed.")
+                       f"Convert this PR to a draft until #{number} is finished, or if this PR "
+                       f"doesn't need it, {dependency.unlink}.")
     return Blocker(f"waits for #{number}, which {UNFINISHED[state]} ({dependency.why})",
                    f"Once this PR works without #{number}, {dependency.unlink}.")
 
