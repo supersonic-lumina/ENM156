@@ -16,7 +16,6 @@ that says so, and which PRs it skips.
 """
 import contextlib
 import io
-import json
 import re
 import sys
 from pathlib import Path
@@ -24,7 +23,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
 from check_prs import (DEPENDS_ON, MARKER, TYPES, Blocker, check_pr, comment_text,  # noqa: E402
-                       find_comment, review, state_of)
+                       review, state_of)
 from descriptions import PR_MIN_LENGTH, ROOT, Field, Template, load_pr_template  # noqa: E402
 # tests/ is on the path: this file's folder
 from fake_issues import FILLED, TASK, form_body  # noqa: E402
@@ -63,7 +62,7 @@ def fake_pr(closes: tuple[dict, ...] | None = None, **fields) -> dict:
     issues = [fake_issue()] if closes is None else list(closes)
     title = f"ci(PRs): check each PR (#{issues[0]['number'] if issues else 5})"
     return {"number": 7, "title": title, "body": form_body(DESCRIPTION), "state": "OPEN",
-            "isDraft": False, "baseRefName": "main",
+            "isDraft": False, "comments": {"totalCount": 0}, "baseRefName": "main",
             "baseRef": {"associatedPullRequests": {"nodes": []}},
             "baseRepository": {"defaultBranchRef": {"name": "main"}},
             "closingIssuesReferences": {"nodes": issues}, **fields}
@@ -291,27 +290,14 @@ def test_comment() -> None:
           "it says how to re-run the check after fixing something outside the PR")
 
 
-def test_find_comment() -> None:
-    ours = {"id": 2, "body": f"{MARKER}\nThis PR can't be merged yet:"}
-    listed = [{"id": 1, "body": f"Quoting the check: {MARKER}"}, ours, {"id": 3, "body": "Thanks"}]
-    with mock.patch("check_prs.gh", return_value="\n".join(map(json.dumps, listed))) as gh:
-        found = find_comment(fake_pr(comments={"totalCount": 3}))
-    check(found == ours and gh.call_args == mock.call(
-              "api", "--paginate", "repos/{owner}/{repo}/issues/7/comments", "--jq", ".[]"),
-          "the script's comment is the one that starts with its marker, not one quoting it")
-    with mock.patch("check_prs.gh", side_effect=AssertionError("gh was called")):
-        check(find_comment(fake_pr(comments={"totalCount": 0})) is None,
-              "a PR without comments isn't asked for them")
-
-
 def test_check_pr() -> None:
     def run(pr: dict, comment: str | None = None) -> tuple[bool, str]:
         """What a dry run of check_pr returns for the PR, and what it prints, if the PR
         has this script's comment saying comment. A dry run mustn't call gh at all."""
         existing = None if comment is None else {"id": 1, "body": comment}
         out = io.StringIO()
-        with (mock.patch("check_prs.find_comment", return_value=existing),
-              mock.patch("check_prs.gh", side_effect=AssertionError("a dry run called gh")),
+        with (mock.patch("github_api.find_comment", return_value=existing),
+              mock.patch("github_api.gh", side_effect=AssertionError("a dry run called gh")),
               contextlib.redirect_stdout(out)):
             blocked = check_pr(pr, TEMPLATES, PR_TEMPLATE, {}, dry_run=True)
         return blocked, out.getvalue()
@@ -327,30 +313,20 @@ def test_check_pr() -> None:
           "the log line names every blocker")
     current = comment_text(blockers_for(blocked))
     check(run(blocked, current) == (True, "#7 closes no issue\n")
-          and run(blocked, current.replace("\n", "\r\n")) == (True, "#7 closes no issue\n")
           and run(blocked, f"{MARKER}\nAn older list.")
           == (True, "#7 closes no issue -> update comment\n"),
-          "the comment is only updated when what blocks the PR changes, not for Windows line "
-          "breaks")
+          "the comment is only updated when what blocks the PR changes")
     check(run(fake_pr(), current) == (False, "#7 ok -> delete comment\n"),
           "once nothing blocks the PR, the comment is deleted")
-
-    def calls(pr: dict, comment: str | None) -> list:
-        """The gh calls a real run of check_pr makes, if the PR has this script's comment
-        saying comment."""
-        existing = None if comment is None else {"id": 1, "body": comment}
-        with (mock.patch("check_prs.find_comment", return_value=existing),
-              mock.patch("check_prs.gh") as gh, contextlib.redirect_stdout(io.StringIO())):
-            check_pr(pr, TEMPLATES, PR_TEMPLATE, {}, dry_run=False)
-        return gh.call_args_list
-
-    comments = "repos/{owner}/{repo}/issues/comments/1"
-    check(calls(blocked, None)
-          == [mock.call("api", "repos/{owner}/{repo}/issues/7/comments", "-f", f"body={current}")]
-          and calls(blocked, f"{MARKER}\nAn older list.")
-          == [mock.call("api", "--method", "PATCH", comments, "-f", f"body={current}")]
-          and calls(fake_pr(), current) == [mock.call("api", "--method", "DELETE", comments)],
-          "without --dry-run, the comment is posted on the PR, updated and deleted")
+    with (mock.patch("github_api.find_comment", return_value=None) as find,
+          mock.patch("github_api.gh") as gh, contextlib.redirect_stdout(io.StringIO())):
+        check_pr(fake_pr(closes=(), comments={"totalCount": 2}), TEMPLATES, PR_TEMPLATE, {},
+                 dry_run=False)
+    check(find.call_args == mock.call(7, 2, MARKER),
+          "the PR's comment is looked for by this script's marker")
+    check(gh.call_args_list
+          == [mock.call("api", "repos/{owner}/{repo}/issues/7/comments", "-f", f"body={current}")],
+          "without --dry-run, the comment is posted on the PR")
     check(run(fake_pr(closes=(), isDraft=True), current)
           == (False, "#7 skipped: draft -> delete comment\n")
           and run(fake_pr(closes=(), isDraft=True)) == (False, "#7 skipped: draft\n"),
@@ -369,7 +345,6 @@ def main() -> None:
     test_dependencies()
     test_state_of()
     test_comment()
-    test_find_comment()
     test_check_pr()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)

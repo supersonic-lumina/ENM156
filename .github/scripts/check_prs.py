@@ -25,12 +25,12 @@ as you.
 import argparse
 import json
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 
 from descriptions import (PR_MIN_LENGTH, Field, Templates, find_problems, find_sections,
                           load_pr_template, load_templates, normalize)
+from github_api import REPO, gh, sync_comment
 
 TYPES = ("feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci")  # as in CONTRIBUTING.md
 TITLE = re.compile(r"(?P<type>\w+)\((?P<scope>[^()]+)\): (?P<summary>.+) \(#(?P<issue>\d+)\)")
@@ -38,7 +38,6 @@ DEPENDS_ON = "Depends on"  # the PR template's section for what has to be finish
 REFERENCE = re.compile(r"(?<!\w)#(\d+)")  # #N, but not owner/repo#N
 WONT_DO = ("wontfix", "duplicate", "invalid")  # labels of an issue that won't be worked on
 MARKER = "<!-- check_prs.py -->"  # starts this script's comments, so it can find them again
-REPO = "repos/{owner}/{repo}"  # gh fills in the repository of the current folder, or of GH_REPO
 # The states (see state_of) of a PR or issue that won't be finished, and how to say so
 UNFINISHED = {"unmerged": "was closed without being merged",
               "not_planned": "was closed as not planned",
@@ -247,12 +246,6 @@ def comment_text(blockers: list[Blocker]) -> str:
             f"the check again: re-run it from the Checks tab.")
 
 
-def gh(*args: str) -> str:
-    """Run the GitHub CLI and return what it prints. Its errors go straight to the terminal."""
-    result = subprocess.run(["gh", *args], check=True, stdout=subprocess.PIPE, encoding="utf-8")
-    return result.stdout
-
-
 def fetch_pr(number: int) -> dict:
     """The PR, with the fields QUERY asks for. A number that isn't a PR stops the run."""
     # gh fills in {owner} and {repo}: the repository of the current folder, or of GH_REPO
@@ -283,37 +276,6 @@ def fetch_open_prs() -> list[int]:
     return sorted(int(number) for number in output.split())
 
 
-def find_comment(pr: dict) -> dict | None:
-    """This script's comment on the PR, if there is one."""
-    if pr["comments"]["totalCount"] == 0:
-        return None
-    lines = gh("api", "--paginate", f"{REPO}/issues/{pr['number']}/comments", "--jq", ".[]")
-    comments = map(json.loads, lines.splitlines())
-    return next((comment for comment in comments if comment["body"].startswith(MARKER)), None)
-
-
-def sync_comment(pr: dict, wanted: str | None, dry_run: bool) -> str | None:
-    """Post, update or delete this script's comment so it says `wanted`, and say which."""
-    existing = find_comment(pr)
-    if existing is None:
-        if wanted is None:
-            return None
-        call = ["api", f"{REPO}/issues/{pr['number']}/comments", "-f", f"body={wanted}"]
-        action = "post comment"
-    elif wanted is None:
-        call = ["api", "--method", "DELETE", f"{REPO}/issues/comments/{existing['id']}"]
-        action = "delete comment"
-    elif existing["body"].replace("\r\n", "\n") != wanted:
-        call = ["api", "--method", "PATCH", f"{REPO}/issues/comments/{existing['id']}",
-                "-f", f"body={wanted}"]
-        action = "update comment"
-    else:
-        return None
-    if not dry_run:
-        gh(*call)
-    return action
-
-
 def check_pr(pr: dict, templates: Templates, pr_template: tuple[Field, ...],
              states: dict[int, str], dry_run: bool) -> bool:
     """Bring the PR's comment in line with what blocks it, and print a line about it.
@@ -322,7 +284,8 @@ def check_pr(pr: dict, templates: Templates, pr_template: tuple[Field, ...],
         print(f"#{pr['number']} skipped: {pr['state'].lower()}")
         return False
     blockers = [] if pr["isDraft"] else review(pr, templates, pr_template, states)
-    action = sync_comment(pr, comment_text(blockers) if blockers else None, dry_run)
+    wanted = comment_text(blockers) if blockers else None
+    action = sync_comment(pr["number"], pr["comments"]["totalCount"], MARKER, wanted, dry_run)
     why = "skipped: draft" if pr["isDraft"] else "; ".join(b.problem for b in blockers) or "ok"
     print(f"#{pr['number']} {why}" + (f" -> {action}" if action else ""))
     return bool(blockers)
