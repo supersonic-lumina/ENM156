@@ -61,7 +61,11 @@ query($owner: String!, $repo: String!, $number: Int!) {
       isDraft
       comments { totalCount }
       baseRefName
-      baseRef { associatedPullRequests(states: OPEN, first: 10) { nodes { number } } }
+      baseRef {  # the latest PR from the branch this PR is into, open, merged or closed
+        associatedPullRequests(first: 1, orderBy: {field: CREATED_AT, direction: DESC}) {
+          nodes { number }
+        }
+      }
       baseRepository { nameWithOwner defaultBranchRef { name } }
       closingIssuesReferences(first: 50) {
         nodes {
@@ -203,7 +207,7 @@ def waits_for(pr: dict, into_default: bool) -> dict[int, Dependency]:
     branch it's into, the ones listed under Depends on, and the ones that block an issue it
     closes. The PR itself and the issues it closes are left out."""
     dependencies: dict[int, Dependency] = {}  # the first reason found for each number
-    if not into_default and pr["baseRef"]:  # an open PR from main isn't one to wait for
+    if not into_default and pr["baseRef"]:  # a PR from main isn't one to wait for
         for base in pr["baseRef"]["associatedPullRequests"]["nodes"]:
             dependencies.setdefault(base["number"], Dependency(
                 "this PR is into its branch", "change this PR's base branch"))

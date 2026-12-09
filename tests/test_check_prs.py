@@ -265,6 +265,12 @@ def test_dependencies() -> None:
     check(problems(fake_pr(**stacked_on(93)), {93: "open"})
           == ["waits for #93, which is still open (this PR is into its branch)"],
           "a PR into the branch of an open PR waits for it")
+    found = blockers_for(fake_pr(**stacked_on(93)), {93: "unmerged"})
+    check([blocker.problem for blocker in found]
+          == ["waits for #93, which was closed without being merged (this PR is into its "
+              "branch)"]
+          and found[0].fix == "Once this PR works without #93, change this PR's base branch.",
+          "so does a PR into the branch of a PR closed without merging, until its base changes")
     from_main = {"baseRef": {"associatedPullRequests": {"nodes": [{"number": 93}]}}}
     check(problems(fake_pr(**from_main), {93: "open"}) == [],
           "a PR into main doesn't wait for an open PR from main")
