@@ -271,6 +271,13 @@ def test_dependencies() -> None:
           == [],
           "#N in code, a comment, a link's anchor, an HTML entity, before a letter or in other "
           "digits than 0-9 doesn't count")
+    like_github = form_body(DESCRIPTION | {"Depends on": "#88/#89, _#90_, __#91__ and GH-92, "
+                                                         "not ``#93`` or www.example.com/#94"})
+    check(problems(fake_pr(body=like_github), dict.fromkeys(range(88, 95), "open"))
+          == [f"waits for #{n}, which is still open (listed under Depends on)"
+              for n in range(88, 93)],
+          "#N counts after a slash or in italics, and so does GH-N, but not in double backticks "
+          "or a link's anchor, as on GitHub")
     itself = form_body(DESCRIPTION
                        | {"Depends on": "#93 goes in before this PR (#7).\n\nCloses #5"})
     check(problems(fake_pr(closes=(), body=itself, **stacked_on(93)),
