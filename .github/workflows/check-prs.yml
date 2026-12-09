@@ -6,12 +6,9 @@ on:
   pull_request:
     # converted_to_draft too, so a PR that goes back to being a draft loses the comment
     types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Only print what would change
-        type: boolean
-        default: true
+  # No workflow_dispatch: a run started by hand reports its check on the commit it runs on,
+  # not on the PRs, so the comments it changed wouldn't match their checks. To see which
+  # open PRs are blocked, run check_prs.py --all --dry-run.
 
 permissions:
   contents: read
@@ -20,7 +17,7 @@ permissions:
 
 # One run at a time per PR, so two quick edits can't both post a comment.
 concurrency:
-  group: check-prs-${{ github.event.pull_request.number || 'all' }}
+  group: check-prs-${{ github.event.pull_request.number }}
 
 jobs:
   check-pr:
@@ -40,11 +37,6 @@ jobs:
         run: pip install "pyyaml>=6.0"
 
       - name: Check the PR
-        if: github.event_name == 'pull_request'
         env:
           PR: ${{ github.event.pull_request.number }}
         run: python .github/scripts/check_prs.py "$PR"
-
-      - name: Check every open PR
-        if: github.event_name == 'workflow_dispatch'
-        run: python .github/scripts/check_prs.py --all ${{ inputs.dry_run && '--dry-run' || '' }}

@@ -16,8 +16,9 @@ comment is kept up to date and deleted once nothing blocks the PR. Only open PRs
 are ready for review are checked: a draft loses the comment, and a closed or merged PR
 is left alone.
 
-To run it you need the GitHub CLI (gh), logged in. Without --dry-run, changes are made
-as you.
+.github/workflows/check-prs.yml runs this when a PR changes. To run it yourself you need
+the GitHub CLI (gh), logged in. Without --dry-run, the comments are changed as you, but not
+the PRs' checks: those only change when the workflow runs.
 
   .venv/bin/python .github/scripts/check_prs.py 88 94              check these PRs
   .venv/bin/python .github/scripts/check_prs.py --all --dry-run    every open PR, change nothing
