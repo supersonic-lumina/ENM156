@@ -160,6 +160,7 @@ Or one at a time:
 .venv/bin/python tests/test_snn_stats.py      # operation counts against counts by hand
 .venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
 .venv/bin/python tests/test_checkpoints.py    # best.pt, epoch_NNN.pt and model.pt; a nan score is never the best
+.venv/bin/python tests/test_optimizer.py      # train.optimizer / train.weight_decay: which weights decay, adam vs adamw
 .venv/bin/python tests/test_metrics.py        # PESQ / STOI and the PESQ loss on made-up speech
 .venv/bin/python tests/test_composite.py      # CSIG / CBAK / COVL / SSNR on made-up speech
 .venv/bin/python tests/test_si_sdr.py         # SI-SDR and SI-SDRi in evaluate.py
