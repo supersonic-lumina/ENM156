@@ -143,7 +143,15 @@ General conventions:
 
 ## Testing
 
-TODO
+The tests are plain Python scripts in `tests/`, one per area, without a test framework. Each prints `ok` or `FAIL` for every check and exits non-zero if one failed. They need neither the dataset nor a GPU: they use made-up audio (`tests/fake_audio.py`) and small models. The [README](README.md#tests) lists them and shows how to run one or all.
+
+The `tests` workflow ([tests.yml](.github/workflows/tests.yml)) runs on every PR: it checks that every file compiles and then runs every `tests/test_*.py`, on Python 3.11 with CPU PyTorch. Run the tests yourself before asking for review.
+
+When you add tests:
+- **A new test file** is named `tests/test_<area>.py`, so the workflow finds it. Start it with a docstring saying what it checks, like the others, and add it to the list in the README.
+- **A new script** gets a test too. If it needs the dataset, add a run to `tests/test_scripts.py`, which runs the scripts on a tiny fake dataset. If it doesn't, give it a test file of its own, like `tests/test_plot_runs.py`.
+- **A new setting** needs no test of its own for its allowed values: `tests/test_config.py` compares `SETTINGS` and `config.toml`.
+- Keep them independent of the machine, like the existing ones: no dataset, no downloads, output only in a temporary folder.
 
 ## Reporting bugs and security issues
 

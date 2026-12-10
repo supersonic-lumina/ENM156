@@ -45,8 +45,16 @@ git clone https://github.com/supersonic-lumina/ENM156.git
 cd ENM156
 ```
 ```bash
+sudo apt update && sudo apt install python3-venv python3-dev build-essential   # pesq compiles a C extension
+```
+```bash
 python3 -m venv .venv
 ```
+
+NVIDIA cards older than the GTX 16xx series, and machines without a GPU, need a different PyTorch
+build, installed before the next command: see
+[step 3 of the Linux guide](docs/setup-linux.md#3-create-the-environment-and-install-dependencies).
+
 ```bash
 .venv/bin/pip install -r requirements.txt
 ```
@@ -114,6 +122,33 @@ the problems are then only printed as warnings, for that run.
 .venv/bin/python src/compare_oracles.py --filterbank runs/filterbank/filterbank.pt
 ```
 
+With `--model`, `evaluate.py` also estimates what the denoiser would cost to
+run live, from operation counts per frame (`src/denoiser/snn/stats.py`), for
+every model type. With the defaults in config.toml (an MLP, so the numbers don't
+depend on the clips):
+
+```
+  cost, network:         295.6 M MACs/s; about 1360 uW
+  cost, STFT & features: 2.16 M ops/s (analysis 0.64, features 0.22, output 0.58, synthesis 0.72); about 10 uW
+  cost, total:           about 1369 uW (...)
+```
+
+A spiking network (`model.type = "snn"`) also shows neuron updates, synops
+with its spike rates, and bias adds on the network line.
+
+`network` is the model alone. Compare it with old logs only for an MLP or a
+TCN on the STFT.
+
+`STFT & features` is everything around it: the STFT (window and real FFT, also
+of the long window), the model's input features, applying its output to the
+noisy spectrum, and the inverse STFT with overlap-add; a real FFT of N points
+is counted as N·log2(N) multiply-adds. The pJ per operation type (MAC,
+synaptic operation, neuron update, FFT multiply-add, memory bit) are set in
+`[energy]` in config.toml. Their defaults are the usual 45 nm figures
+(Horowitz 2014): a convention for comparing networks with each other, not a
+measurement. To try another cost term locally, without changing `stats.py`,
+pass it from your own script: `CostMeter.cost(cfg, terms={name: fn})`.
+
 ### Plotting
 
 Training progress can be visualized and compared across multiple runs using the plotting script.
@@ -159,10 +194,17 @@ Or one at a time:
 .venv/bin/python tests/test_snn_neurons.py    # spiking neurons on hand-made inputs
 .venv/bin/python tests/test_snn_stream.py     # spiking network: live == offline == frame by frame
 .venv/bin/python tests/test_snn_stats.py      # operation counts against counts by hand
+.venv/bin/python tests/test_cost.py           # whole-pipeline cost, [energy], extra cost terms
 .venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
+.venv/bin/python tests/test_checkpoints.py    # best.pt, epoch_NNN.pt and model.pt; a nan score is never the best
+.venv/bin/python tests/test_optimizer.py      # train.optimizer / train.weight_decay: which weights decay, adam vs adamw
 .venv/bin/python tests/test_metrics.py        # PESQ / STOI and the PESQ loss on made-up speech
+.venv/bin/python tests/test_composite.py      # CSIG / CBAK / COVL / SSNR on made-up speech
+.venv/bin/python tests/test_si_sdr.py         # SI-SDR and SI-SDRi in evaluate.py
 .venv/bin/python tests/test_pesq_weight.py    # pesq.pesq_weight scales the PESQ term, 0 trains without it
-.venv/bin/python tests/test_scripts.py        # every script end to end on a tiny fake dataset (~1 min)
+.venv/bin/python tests/test_scripts.py        # the scripts that need data, end to end on a tiny fake dataset (~1 min)
+.venv/bin/python tests/test_plot_runs.py      # plot_runs.py reads the latest session of each log.txt
+.venv/bin/python tests/test_check_issues.py   # the issue check: sections from the issue forms, deleted issues
 ```
 
 ## Checkpoints and data
@@ -198,7 +240,7 @@ types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
 | `src/denoiser/nets.py` | the networks (MLP, TCN) |
 | `src/denoiser/snn/neurons.py` | spiking neurons (leaky integrate-and-fire, leaky readout) |
 | `src/denoiser/snn/nets.py` | the spiking networks; settings in `[snn]` |
-| `src/denoiser/snn/stats.py` | operations per frame and the energy estimate `evaluate.py` prints |
+| `src/denoiser/snn/stats.py` | operations per frame of the network and the STFT around it, and the energy estimate `evaluate.py` prints (all model types; pJ per operation in `[energy]`) |
 | `src/denoiser/model.py` | building the configured network, checkpoints |
 | `src/denoiser/filterbank.py` | learned encoder/decoder that can replace the STFT (not used by the denoiser yet) |
 | `src/denoiser/stream.py` | live, chunk-by-chunk denoising |
