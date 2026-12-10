@@ -159,10 +159,15 @@ Or one at a time:
 .venv/bin/python tests/test_snn_stream.py     # spiking network: live == offline == frame by frame
 .venv/bin/python tests/test_snn_stats.py      # operation counts against counts by hand
 .venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
+.venv/bin/python tests/test_checkpoints.py    # best.pt, epoch_NNN.pt and model.pt; a nan score is never the best
 .venv/bin/python tests/test_optimizer.py      # train.optimizer / train.weight_decay: which weights decay, adam vs adamw
 .venv/bin/python tests/test_metrics.py        # PESQ / STOI and the PESQ loss on made-up speech
+.venv/bin/python tests/test_composite.py      # CSIG / CBAK / COVL / SSNR on made-up speech
+.venv/bin/python tests/test_si_sdr.py         # SI-SDR and SI-SDRi in evaluate.py
 .venv/bin/python tests/test_pesq_weight.py    # pesq.pesq_weight scales the PESQ term, 0 trains without it
-.venv/bin/python tests/test_scripts.py        # every script end to end on a tiny fake dataset (~1 min)
+.venv/bin/python tests/test_scripts.py        # the scripts that need data, end to end on a tiny fake dataset (~1 min)
+.venv/bin/python tests/test_plot_runs.py      # plot_runs.py reads the latest session of each log.txt
+.venv/bin/python tests/test_check_issues.py   # the issue check: sections from the issue forms, deleted issues
 ```
 
 ## Checkpoints and data
