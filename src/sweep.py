@@ -5,7 +5,7 @@ STOI, ESTOI and the clean pass-through. One run at a time; the scoring of a
 run goes on (on one CPU core) while the next one trains. Results are appended
 to <out>/results.tsv; candidates that already have a row there are skipped.
 
-  .venv/bin/python sweep.py --out runs/sweep --until 21:00 \
+  .venv/bin/python src/sweep.py --out runs/sweep --until 21:00 \
       --shared train.epochs=10 train.train_every=5 \
       --run base_s0 train.seed=0 --run mse0.5 train.seed=0 pesq.mse_weight=0.5
 """
@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 COLUMNS = ("pesq", "stoi", "estoi")
+SRC = Path(__file__).resolve().parent  # train_pesq.py and evaluate.py are next to this file
 
 
 def parse_scores(text):
@@ -72,7 +73,7 @@ def main():
         run_dir = out / name
         overrides = [x for s in (*args.shared, *sets, f"train.output_dir={run_dir}") for x in ("--set", s)]
         print(f"{datetime.now():%H:%M} START {name}: {' '.join(sets)}", flush=True)
-        train = subprocess.run([sys.executable, "train_pesq.py", *overrides],
+        train = subprocess.run([sys.executable, str(SRC / "train_pesq.py"), *overrides],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if pending:
             finish(pending, results)
@@ -80,7 +81,7 @@ def main():
         if train.returncode or not (run_dir / "model.pt").exists():
             print(f"{name}: training failed, see {run_dir / 'log.txt'}", flush=True)
             continue
-        proc = subprocess.Popen([sys.executable, "evaluate.py", "--model", str(run_dir / "model.pt"),
+        proc = subprocess.Popen([sys.executable, str(SRC / "evaluate.py"), "--model", str(run_dir / "model.pt"),
                                  "--split", "val", "--every", str(args.val_every), "--num-clips", "0"],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         pending = (name, sets, proc, run_dir / "evaluate_val.txt")

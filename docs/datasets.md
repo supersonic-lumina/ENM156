@@ -14,7 +14,7 @@ git-ignored. If you keep the datasets somewhere else, set the same keys in
 
 If you only want to train and evaluate on VoiceBank-DEMAND as it is, the
 first one is all you need. The other three are only for making the 8 s
-mixtures with `denoiser/make_mixtures.py`.
+mixtures with `src/denoiser/make_mixtures.py`.
 
 The finished layout:
 
@@ -123,11 +123,11 @@ Each zip unpacks into its own folder (`data/DEMAND-16k/DKITCHEN/ch01.wav`,
 With everything above in place:
 
 ```bash
-.venv/bin/python -m denoiser.make_mixtures vctk_demand data/VCTK-DEMAND-16k-8s
+PYTHONPATH=src .venv/bin/python -m denoiser.make_mixtures vctk_demand data/VCTK-DEMAND-16k-8s
 ```
 
 ```bash
-.venv/bin/python -m denoiser.make_mixtures voicebank data/VoiceBank-DEMAND-16k/mixed_8s
+PYTHONPATH=src .venv/bin/python -m denoiser.make_mixtures voicebank data/VoiceBank-DEMAND-16k/mixed_8s
 ```
 
 and point `data.train_dir` / `data.val_dir` at the output folder (in

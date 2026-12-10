@@ -6,7 +6,7 @@ A small causal network that removes noise from speech, trained on
 VoiceBank-DEMAND-16k: a frame-by-frame MLP, a TCN that also looks at
 the past half second, or a spiking network (SNN) that remembers the past in
 its neurons (`model.type`). Frames are causal by default, so the same model can
-run live (`denoiser/stream.py`) with a latency of one short window.
+run live (`src/denoiser/stream.py`) with a latency of one short window.
 How the spiking network works, and what each `[snn]` setting does, is
 explained in [docs/snn.md](docs/snn.md).
 
@@ -71,13 +71,13 @@ All commands are run from the repository root. `.venv/bin/python` is the Python 
 > `--set pesq.init_from=runs/<run>/model.pt` instead of `train.init_from`.
 
 ```bash
-.venv/bin/python train_pesq.py                              # settings from config.toml
-.venv/bin/python train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0 --set train.output_dir=runs/mse   # MSE only, like train.py
-.venv/bin/python train_pesq.py --set stft.long_factor=0 --set train.output_dir=runs/short_only
-.venv/bin/python train_pesq.py --set model.type=tcn --set model.output=mask --set train.output_dir=runs/tcn
-.venv/bin/python train_pesq.py --set pesq.init_from=runs/default/model.pt --set train.lr=1e-4 --set train.output_dir=runs/default_pesq
-.venv/bin/python train_pesq.py --set model.type=snn --set pesq.init_from= --set train.output_dir=runs/snn   # spiking network
-.venv/bin/python train_filterbank.py                        # learned encoder/decoder (step 1)
+.venv/bin/python src/train_pesq.py                              # settings from config.toml
+.venv/bin/python src/train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0 --set train.output_dir=runs/mse   # MSE only, like train.py
+.venv/bin/python src/train_pesq.py --set stft.long_factor=0 --set train.output_dir=runs/short_only
+.venv/bin/python src/train_pesq.py --set model.type=tcn --set model.output=mask --set train.output_dir=runs/tcn
+.venv/bin/python src/train_pesq.py --set pesq.init_from=runs/default/model.pt --set train.lr=1e-4 --set train.output_dir=runs/default_pesq
+.venv/bin/python src/train_pesq.py --set model.type=snn --set pesq.init_from= --set train.output_dir=runs/snn   # spiking network
+.venv/bin/python src/train_filterbank.py                        # learned encoder/decoder (step 1)
 ```
 
 ### Settings files
@@ -86,8 +86,8 @@ Instead of many `--set` flags, settings can come from a TOML file with `--config
 and `--set` apply in the order given, so the later one wins:
 
 ```bash
-.venv/bin/python train_pesq.py --config experiments/snn-1x256.toml --set train.output_dir=runs/snn_1x256
-.venv/bin/python train_pesq.py --config runs/snn_1x256/config.toml --set train.epochs=5 --set train.output_dir=runs/snn_short
+.venv/bin/python src/train_pesq.py --config experiments/snn-1x256.toml --set train.output_dir=runs/snn_1x256
+.venv/bin/python src/train_pesq.py --config runs/snn_1x256/config.toml --set train.epochs=5 --set train.output_dir=runs/snn_short
 ```
 
 Every training run writes the settings it used to `config.toml` in its output folder, and its
@@ -109,8 +109,8 @@ the problems are then only printed as warnings, for that run.
 ### Evaluation
 
 ```bash
-.venv/bin/python evaluate.py --model runs/default/model.pt  # PESQ, STOI, CSIG/CBAK/COVL, SSNR on test clips
-.venv/bin/python compare_oracles.py --filterbank runs/filterbank/filterbank.pt
+.venv/bin/python src/evaluate.py --model runs/default/model.pt  # SI-SDR, PESQ, STOI, CSIG/CBAK/COVL, SSNR on test clips
+.venv/bin/python src/compare_oracles.py --filterbank runs/filterbank/filterbank.pt
 ```
 
 With `--model`, `evaluate.py` also estimates what the denoiser would cost to
@@ -147,13 +147,13 @@ It reads the training logs from each run directory and plots the training metric
 You can specify individual run directories:
 
 ```bash
-.venv/bin/python plot_runs.py runs/default/model1 runs/default/model2
+.venv/bin/python src/plot_runs.py runs/default/model1 runs/default/model2
 ```
 
 Alternatively, you can specify parent directories to include all runs within them:
 
 ```bash
-.venv/bin/python plot_runs.py runs/default runs/experimental
+.venv/bin/python src/plot_runs.py runs/default runs/experimental
 ```
 
 To save the plot as an image, use the --out option.
@@ -163,7 +163,7 @@ The currently supported logs as of now are train.py and train_pesq.py.
 ### Making training data
 
 ```bash
-.venv/bin/python -m denoiser.make_mixtures voicebank /path/to/mixed_8s   # 8 s train/val mixtures
+PYTHONPATH=src .venv/bin/python -m denoiser.make_mixtures voicebank /path/to/mixed_8s   # 8 s train/val mixtures
 ```
 
 ### Tests
@@ -187,6 +187,7 @@ Or one at a time:
 .venv/bin/python tests/test_cost.py           # whole-pipeline cost, [energy], extra cost terms
 .venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
 .venv/bin/python tests/test_metrics.py        # PESQ / STOI and the PESQ loss on made-up speech
+.venv/bin/python tests/test_pesq_weight.py    # pesq.pesq_weight scales the PESQ term, 0 trains without it
 .venv/bin/python tests/test_scripts.py        # every script end to end on a tiny fake dataset (~1 min)
 ```
 
@@ -201,7 +202,7 @@ Everything a training run prints is also saved to `log.txt` next to them.
 Training, validation and testing read `train-*`, `val-*` and `test-*.parquet`
 from `data.train_dir`, `data.val_dir` and `data.test_dir`; any left at `""`
 use VoiceBank-DEMAND (`data.voicebank_dir`), which validates on its test set.
-`denoiser/make_mixtures.py` makes 8 s train and val mixtures to point them at:
+`src/denoiser/make_mixtures.py` makes 8 s train and val mixtures to point them at:
 VoiceBank's speech with its own noise (`voicebank`), or VCTK speech with
 DEMAND noise (`vctk_demand`). Both keep VoiceBank's test speakers and noise
 types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
@@ -214,19 +215,20 @@ types out, and validate on VCTK speakers that VoiceBank doesn't use (`[mix]`).
 | `requirements.txt` | Python dependencies |
 | `docs/` | other documentation |
 | `experiments/` | settings files of runs worth repeating, for `--config` |
-| `denoiser/config.py` | settings loading: config.toml → config.local.toml → `--config` / `--set`, each checked against `SETTINGS`; a run's config.toml |
-| `denoiser/data.py` | reading clips from the parquet files, training crops |
-| `denoiser/make_mixtures.py` | 8 s train/val mixtures from VoiceBank, VCTK and DEMAND |
-| `denoiser/features.py` | causal / centred STFT, long-window pooling, compression |
-| `denoiser/pipeline.py` | model inputs, targets, loss and output for each setting |
-| `denoiser/nets.py` | the networks (MLP, TCN) |
-| `denoiser/snn/neurons.py` | spiking neurons (leaky integrate-and-fire, leaky readout) |
-| `denoiser/snn/nets.py` | the spiking networks; settings in `[snn]` |
-| `denoiser/snn/stats.py` | operations per frame of the network and the STFT around it, and the energy estimate `evaluate.py` prints (all model types; pJ per operation in `[energy]`) |
-| `denoiser/model.py` | building the configured network, checkpoints |
-| `denoiser/filterbank.py` | learned encoder/decoder that can replace the STFT (not used by the denoiser yet) |
-| `denoiser/stream.py` | live, chunk-by-chunk denoising |
-| `denoiser/pesq_loss.py` | differentiable PESQ loss for `train_pesq.py` |
+| `src/` | the code: the scripts you run (`train_pesq.py`, `evaluate.py`, ...) and the `denoiser` package they share |
+| `src/denoiser/config.py` | settings loading: config.toml → config.local.toml → `--config` / `--set`, each checked against `SETTINGS`; a run's config.toml |
+| `src/denoiser/data.py` | reading clips from the parquet files, training crops |
+| `src/denoiser/make_mixtures.py` | 8 s train/val mixtures from VoiceBank, VCTK and DEMAND |
+| `src/denoiser/features.py` | causal / centred STFT, long-window pooling, compression |
+| `src/denoiser/pipeline.py` | model inputs, targets, loss and output for each setting |
+| `src/denoiser/nets.py` | the networks (MLP, TCN) |
+| `src/denoiser/snn/neurons.py` | spiking neurons (leaky integrate-and-fire, leaky readout) |
+| `src/denoiser/snn/nets.py` | the spiking networks; settings in `[snn]` |
+| `src/denoiser/snn/stats.py` | operations per frame of the network and the STFT around it, and the energy estimate `evaluate.py` prints (all model types; pJ per operation in `[energy]`) |
+| `src/denoiser/model.py` | building the configured network, checkpoints |
+| `src/denoiser/filterbank.py` | learned encoder/decoder that can replace the STFT (not used by the denoiser yet) |
+| `src/denoiser/stream.py` | live, chunk-by-chunk denoising |
+| `src/denoiser/pesq_loss.py` | differentiable PESQ loss for `train_pesq.py` |
 | `legacy/` | the original single-file experiments |
 
 ## Contributing

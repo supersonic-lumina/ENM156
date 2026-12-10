@@ -1,6 +1,6 @@
 # How the spiking network works
 
-This page explains the spiking network (SNN) in `denoiser/snn/` without
+This page explains the spiking network (SNN) in `src/denoiser/snn/` without
 requiring you to read the code. After reading it you should be able to say
 what every setting in the `[snn]` section of `config.toml` does. Terms in
 *italics* are explained in the [glossary](#glossary) at the end.
@@ -43,7 +43,7 @@ example Intel Loihi 2). The price is that SNNs are harder to train and usually
 end up with somewhat lower sound quality than a conventional network of the
 same size. That is why both quality (PESQ, STOI) and cost are measured.
 
-The network (`LIFNet` in `denoiser/snn/nets.py`) looks like this:
+The network (`LIFNet` in `src/denoiser/snn/nets.py`) looks like this:
 
 ```
 noisy frame ──► Linear ──► LIF layer 1 ──spikes──► Linear ──► LIF layer 2 ──► ... ──► Linear ──► leaky readout ──► mask
@@ -55,7 +55,7 @@ noisy frame ──► Linear ──► LIF layer 1 ──spikes──► Linear 
 ## The LIF neuron
 
 Every hidden neuron is a *leaky integrate-and-fire* (LIF) neuron
-(`LIF` in `denoiser/snn/neurons.py`). It has one number of state, its
+(`LIF` in `src/denoiser/snn/neurons.py`). It has one number of state, its
 membrane potential `v`. In every time step it does three things:
 
 1. **Leak and integrate.** Keep a share of the old potential and add the input current:
@@ -92,7 +92,7 @@ What each part means in practice:
   the threshold. A strong input therefore gives more spikes over time, not just one.
 
 All neurons start at rest (`v = 0`) at the start of every clip. Live, the state
-is carried from frame to frame instead (`denoiser/stream.py`).
+is carried from frame to frame instead (`src/denoiser/stream.py`).
 
 `snn.spiking = false` replaces the LIF neurons with *smooth* neurons (`Smooth`):
 the same leaky potential, but the output is a value between 0 and 1 (a sigmoid
@@ -137,7 +137,7 @@ same result as stepping one time step at a time, but much faster.
 Train the SNN with `train_pesq.py` (see the README):
 
 ```bash
-.venv/bin/python train_pesq.py --set model.type=snn --set pesq.init_from= --set train.output_dir=runs/snn
+.venv/bin/python src/train_pesq.py --set model.type=snn --set pesq.init_from= --set train.output_dir=runs/snn
 ```
 
 ## From frame to mask
@@ -145,7 +145,7 @@ Train the SNN with `train_pesq.py` (see the README):
 ### Input: a frame becomes current
 
 The first layer is not fed by spikes. The noisy input frame (the same features
-the other models get, see [`denoiser/pipeline.py`](denoiser/pipeline.py)) goes through an ordinary
+the other models get, see [`src/denoiser/pipeline.py`](../src/denoiser/pipeline.py)) goes through an ordinary
 linear layer, and its output is used directly as the input current of the first
 LIF layer. This is called *direct coding*: there is no conversion of the audio
 into spikes first.
@@ -204,7 +204,7 @@ follows the newest spikes more closely.
 ## Counting the cost
 
 `evaluate.py` prints a cost line for every model, computed by
-`denoiser/snn/stats.py`. Nothing is measured on hardware; everything is counted
+`src/denoiser/snn/stats.py`. Nothing is measured on hardware; everything is counted
 from the layer sizes and, for an SNN, from the spikes it actually sent on the
 test clips.
 

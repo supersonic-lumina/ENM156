@@ -5,6 +5,7 @@ This guide explains the git workflow of this repo.
 ## Table of contents
 - [Getting started](#getting-started)
 - [Workflow overview](#workflow-overview)
+- [Issues](#issues)
 - [Branches](#branches)
 - [Commits](#commits)
 - [Pull requests](#pull-requests)
@@ -20,7 +21,7 @@ Clone the repo and follow the setup instructions in the [README](README.md).
 
 ## Workflow overview
 
-1. **Find or create an issue.** Use the [Planning Board](https://github.com/orgs/supersonic-lumina/projects/1) to grab one or create one using `.github/ISSUE_TEMPLATE` (TODO: does not exist yet).
+1. **Find or create an issue.** Grab one from the [Planning Board](https://github.com/orgs/supersonic-lumina/projects/1) or create one with an [issue template](#issues).
 2. **Assign it to yourself** and move the ticket to **In progress** on the [Planning Board](https://github.com/orgs/supersonic-lumina/projects/1).
 3. **Create a branch from the issue** `gh issue develop [#] --name [name]` or `git checkout -b [name]` and manually link it. Check out [branch naming conventions](#branch-format).
 4. **Open a draft PR early** if you want feedback, and mark it **Ready for review** when it's done.
@@ -37,6 +38,16 @@ Which parts of workflow do what:
 * **Issue** describes what needs to be done and potential proposals for doing that
 * **Commit messages** describe individual changes made in that commit, freeform
 * **PR title** follows [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) because it becomes the final commit on main through [squash merging](#commits)
+
+## Issues
+
+Create issues from a [template](https://github.com/supersonic-lumina/ENM156/issues/new/choose). The one you pick sets the issue's type:
+
+- **Feature**: something new that should become possible, and why it matters. Once the steps are clear, split it into Task sub-issues.
+- **Task**: a concrete piece of work with known steps, small enough for one PR.
+- **Bug**: something that's broken. See [Reporting bugs](#reporting-bugs-and-security-issues).
+
+An automatic check ([check-issues.yml](.github/workflows/check-issues.yml)) makes sure the description has the sections its type needs. If one is missing or too short, the issue gets the `bad description` label and a comment listing what to fix. Both go away by themselves once it's fixed.
 
 ## Branches
 
@@ -128,11 +139,17 @@ General conventions:
 - **Mutability:** Avoid mutable state when possible. Always prefer immutable data structures.
 - **Imports:** Avoid wildcard imports when practical.
 - **Configuration:** Keep your local configuration outside of the source code. If you add a local config, make sure its gitignored
-- **New settings:** Add a new setting in two places: in `config.toml`, with its default and a comment saying what it does, and in `SETTINGS` in `denoiser/config.py`, with the values it may have (type, and choices or limits where they apply). `tests/test_config.py` fails if the two disagree.
+- **New settings:** Add a new setting in two places: in `config.toml`, with its default and a comment saying what it does, and in `SETTINGS` in `src/denoiser/config.py`, with the values it may have (type, and choices or limits where they apply). `tests/test_config.py` fails if the two disagree.
 
 ## Testing
 
 TODO
+
+## Reporting bugs and security issues
+
+Report bugs with the [Bug report](https://github.com/supersonic-lumina/ENM156/issues/new?template=bug.yml) template. It asks for what someone else needs to see the bug for themselves: the steps, the commit you ran and your setup.
+
+Security issues, like a leaked password or token, must not go in an issue, as this repository is public. Report them privately under [Security → Report a vulnerability](https://github.com/supersonic-lumina/ENM156/security/advisories/new) instead. If you leaked a secret yourself, revoke it first and then tell the team. Deleting it in a new commit doesn't help, since it stays in the git history.
 
 ## License
 

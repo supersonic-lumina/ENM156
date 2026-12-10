@@ -12,7 +12,7 @@
 # --- Core: training, data loading, live denoising ---
 torch>=2.1
 numpy>=1.24
-scipy>=1.10         # denoiser/make_mixtures.py (resampling)
+scipy>=1.10         # src/denoiser/make_mixtures.py (resampling)
 soundfile>=0.12     # reading and writing audio
 pyarrow>=14         # parquet datasets
 
@@ -22,10 +22,13 @@ pyarrow>=14         # parquet datasets
 pesq>=0.0.4
 pystoi>=0.4
 
-# --- PESQ-loss training: train_pesq.py, denoiser/pesq_loss.py ---
+# --- PESQ-loss training: train_pesq.py, src/denoiser/pesq_loss.py ---
 torchaudio>=2.1     # keep in step with your torch version
 torch-pesq>=0.1.2
 torch-stoi>=0.2     # only needed for the optional STOI loss term
 
 # --- Optional: plot_runs.py ---
 matplotlib>=3.8
+
+# --- Issue checks: .github/scripts/check_issues.py ---
+pyyaml>=6.0

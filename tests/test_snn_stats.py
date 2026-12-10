@@ -1,5 +1,5 @@
 """
-Checks the operation counts of denoiser/snn/stats.py against counts made by
+Checks the operation counts of src/denoiser/snn/stats.py against counts made by
 hand on tiny networks.
 
   .venv/bin/python tests/test_snn_stats.py
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from denoiser.nets import MLP, TCN  # noqa: E402
 from denoiser.snn.nets import LIFNet  # noqa: E402
 from denoiser.snn.stats import PJ_PER_MAC, PJ_PER_SYNOP, CostMeter, fan_out, macs_per_frame  # noqa: E402

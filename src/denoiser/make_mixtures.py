@@ -25,8 +25,8 @@ level; VCTK's is quieter as recorded, so each VCTK utterance is scaled to
 mix.vctk_level, VoiceBank's typical level. A mixture is only turned down if
 it would clip.
 
-  .venv/bin/python -m denoiser.make_mixtures voicebank /path/to/VoiceBank-DEMAND-16k/mixed_8s
-  .venv/bin/python -m denoiser.make_mixtures vctk_demand /path/to/VCTK-DEMAND-16k-8s
+  PYTHONPATH=src .venv/bin/python -m denoiser.make_mixtures voicebank /path/to/VoiceBank-DEMAND-16k/mixed_8s
+  PYTHONPATH=src .venv/bin/python -m denoiser.make_mixtures vctk_demand /path/to/VCTK-DEMAND-16k-8s
 """
 import argparse
 import io
