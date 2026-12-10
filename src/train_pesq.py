@@ -175,7 +175,9 @@ def main():
             # summed on the device: .item() here would wait for the GPU at every step
             total_loss += loss.detach()
             for name, value in terms.items():
-                term_sums[name] = term_sums.get(name, 0.0) + value.detach().double()
+                if name not in term_sums:
+                    term_sums[name] = torch.zeros((), dtype=torch.float64, device=device)
+                term_sums[name] += value.detach()
         n_done = max(len(batches) - skipped, 1)
         train_loss = total_loss.item() / n_done
         terms_text = "  ".join(f"{name}={value.item() / n_done:.4f}" for name, value in term_sums.items())
