@@ -177,7 +177,7 @@ def main() -> None:
 
         # train.py again, with adamw and weight decay
         decayed = runs / "mlp_adamw"
-        if run("train.py (adamw)", [str(ROOT / "train.py"), *common, *tiny,
+        if run("train.py (adamw)", [str(SRC / "train.py"), *common, *tiny,
                                     "--set", "model.hidden=[32]", "--set", "train.batch_size=64",
                                     "--set", "train.optimizer=\"adamw\"", "--set", "train.weight_decay=0.01",
                                     "--set", f"train.output_dir={toml(decayed.as_posix())}"], tmp):

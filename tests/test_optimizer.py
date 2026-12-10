@@ -12,7 +12,7 @@ from pathlib import Path
 import torch
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 from denoiser.config import load_config, merge, read_toml  # noqa: E402
 from denoiser.model import make_model, make_optimizer  # noqa: E402
 from denoiser.pipeline import io_sizes  # noqa: E402
