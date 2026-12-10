@@ -1,5 +1,5 @@
 """
-Checks denoiser/dnsmos.py's windowing and score mapping against what DNS-Challenge's dnsmos_local.py does, with a
+Checks src/denoiser/dnsmos.py's windowing and score mapping against what DNS-Challenge's dnsmos_local.py does, with a
 stand-in for the ONNX model (the real one isn't in the repository): a clip shorter than 9.01 s is repeated to that
 length by doubling it, every clip is cut into 9.01 s windows every second, and each score is the mean of the
 mapped raw scores. Also checks that model_path reads the model's place from data.dnsmos_model.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from denoiser.dnsmos import DNSMOS, KEYS, POLY, SAMPLE_RATE, model_path  # noqa: E402
 
 WINDOW = int(9.01 * SAMPLE_RATE)

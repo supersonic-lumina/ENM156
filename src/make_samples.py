@@ -4,7 +4,7 @@ same validation clips for every model, train.num_samples clips from 15 dB to -6 
 data.sample_ladder), into <the model's folder>/samples, so models can be
 compared by ear on identical input.
 
-  .venv/bin/python make_samples.py runs/tuned_full/model.pt runs/complex_ft20/best.pt
+  .venv/bin/python src/make_samples.py runs/tuned_full/model.pt runs/complex_ft20/best.pt
 """
 import argparse
 import shutil

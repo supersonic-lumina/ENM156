@@ -1,11 +1,11 @@
 # Shared default settings, with what each one does.
-# `SETTINGS` in `denoiser/config.py` lists every setting and the values it may have.
+# `SETTINGS` in `src/denoiser/config.py` lists every setting and the values it may have.
 # A run stops on anything not listed there, so a new setting goes in both files.
 # Anything that depends on your machine (dataset path, device, sizes that must fit your
 # VRAM) goes in `config.local.toml`, which overrides this file and is git-ignored.
 # A single run can override both with `--config FILE` and `--set`, applied in the order
 # given (see "Settings files" in `README.md`), e.g.
-#   .venv/bin/python train_pesq.py --set train.epochs=5 --set stft.causal=false
+#   .venv/bin/python src/train_pesq.py --set train.epochs=5 --set stft.causal=false
 # Relative paths in any setting start at the repository root.
 
 [data]
@@ -15,7 +15,7 @@ train_dir = "" # folder with train-*.parquet; "" = voicebank_dir
 val_dir = "" # folder with val-*.parquet; "" = voicebank_dir, which has none, so its test-*.parquet
              # (the test set itself) is used for validation
 test_dir = "" # folder with test-*.parquet; "" = voicebank_dir
-dns4_dir = "data/dns4" # DNS Challenge 4 data at 16 kHz (python -m denoiser.dns4; docs/datasets.md): the folder
+dns4_dir = "data/dns4" # DNS Challenge 4 data at 16 kHz (denoiser.dns4; docs/datasets.md): the folder
                        # that holds datasets_fullband/
 dnsmos_model = "data/dnsmos/sig_bak_ovr.onnx" # DNSMOS P.835 (denoiser.dnsmos; docs/datasets.md)
 sample_rate = 16000 # Hz
@@ -54,7 +54,7 @@ kernel = 3 # frames per convolution
 dilations = [1, 2, 4, 8, 16, 32] # one residual block each; sees 1 + (kernel - 1) * sum(dilations) frames
 
 [snn]
-# Spiking network (denoiser/snn): layers of leaky integrate-and-fire neurons that send spikes (0 or 1) to
+# Spiking network (src/denoiser/snn): layers of leaky integrate-and-fire neurons that send spikes (0 or 1) to
 # the next layer, then a readout layer that doesn't spike. One time step per frame unless steps_per_frame > 1
 hidden = [256, 256, 256] # neurons of each spiking layer
 recurrent = false # each layer also gets its own spikes of the step before
@@ -102,7 +102,7 @@ save_checkpoints = 2 # besides the final model.pt, after each epoch: 0 = nothing
 init_from = "" # train.py: a model.pt to continue training from; "" = start fresh
 
 [filterbank]
-# A learned encoder/decoder that can replace the STFT (denoiser/filterbank.py). train_filterbank.py
+# A learned encoder/decoder that can replace the STFT (src/denoiser/filterbank.py). train_filterbank.py
 # trains it (step 1 of two-step training); compare_oracles.py compares it to the STFT;
 # model.filterbank lets train_pesq.py train a denoiser on it.
 filters = 256 # channels of the latent: the learned counterpart of frequency bins
@@ -120,7 +120,7 @@ pesq_weight = 0 # loss = -SNR / 10 + pesq_weight * PESQ loss (train_pesq.py's, ~
 output_dir = "runs/filterbank"
 
 [mix]
-# denoiser/make_mixtures.py: writes fixed-length train/val mixtures for data.train_dir / data.val_dir.
+# src/denoiser/make_mixtures.py: writes fixed-length train/val mixtures for data.train_dir / data.val_dir.
 # Set your own paths in config.local.toml.
 vctk_dir = "data/VCTK-Corpus-0.92" # holds speaker-info.txt and wav48_silence_trimmed/
 demand_dir = "data/DEMAND-16k" # one folder per environment, each with ch01.wav (16 kHz)
@@ -142,10 +142,11 @@ seed = 0 # picks the validation speakers and draws every mixture (and the voiceb
          # same seed = same files
 
 [pesq]
-# train_pesq.py: loss = PESQ loss + mse_weight * MSE / mse_scale + stoi_weight * (1 - STOI) / stoi_scale
+# train_pesq.py: loss = pesq_weight * PESQ loss + mse_weight * MSE / mse_scale + stoi_weight * (1 - STOI) / stoi_scale
 # The scales are typical values of each term, so a weight of 1 makes that term count about as much
 # as the PESQ loss (~1). MSE is train.py's frame loss and keeps the spectrum close to the clean one;
 # STOI keeps speech intelligible. PESQ alone tends to remove noise at the cost of a thin, tinny sound.
+pesq_weight = 1 # 0 = off (still estimated for the log); with mse_weight = 1, stoi_weight = 0: MSE-only training
 mse_weight = 1 # 0 = off; any other value scales the term, e.g. 0.25 = a quarter of the PESQ loss
 mse_scale = 0.003
 stoi_weight = 1 # 0 = off; the same as mse_weight

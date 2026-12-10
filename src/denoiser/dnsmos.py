@@ -8,10 +8,12 @@ Model: sig_bak_ovr.onnx from github.com/microsoft/DNS-Challenge (DNSMOS/DNSMOS, 
 length, 9.01 s windows every second, the raw scores mapped by their (non-personalised) polynomials, the mean over
 the windows.
 
-  python -m denoiser.dnsmos runs/x/model.pt [--split test] [--num-clips N]   clean, noisy and denoised clips
-  python -m denoiser.dnsmos runs/x/model.pt --dns4-dev [--every N]          DNS Challenge 4 dev test set
+  PYTHONPATH=src .venv/bin/python -m denoiser.dnsmos runs/x/model.pt [--split test] [--num-clips N]
+      the clean, noisy and denoised clips
+  PYTHONPATH=src .venv/bin/python -m denoiser.dnsmos runs/x/model.pt --dns4-dev [--every N]
+      the DNS Challenge 4 dev test set
 
-The DNS-4 dev test set (in data.dns4_dir; python -m denoiser.dns4) is 921 noisy clips without clean references:
+The DNS-4 dev test set (in data.dns4_dir; from denoiser.dns4) is 921 noisy clips without clean references:
 new noises, other microphones, reverberation. It shows how a model does away from VoiceBank-DEMAND.
 """
 from __future__ import annotations

@@ -1,12 +1,12 @@
 """
-Quality of the speech denoiser: PESQ, STOI and ESTOI, and the composite
+Quality of the speech denoiser: SI-SDR, PESQ, STOI and ESTOI, and the composite
 measures VoiceBank-DEMAND papers report (CSIG, CBAK, COVL and segmental SNR,
-see denoiser/metrics.py). Scores the noisy input and the denoised output
+see src/denoiser/metrics.py). Scores the noisy input and the denoised output
 against the clean reference, so the improvement the model brings is visible
 next to the baseline.
 
-  .venv/bin/python evaluate.py                       # score <train.output_dir>/samples/*/
-  .venv/bin/python evaluate.py --model runs/default/model.pt --num-clips 100
+  .venv/bin/python src/evaluate.py                       # score <train.output_dir>/samples/*/
+  .venv/bin/python src/evaluate.py --model runs/default/model.pt --num-clips 100
 
 With --model, the clean and noisy scores don't depend on the model, so they
 are cached per clip in runs/eval_cache.json and only computed once.
@@ -60,13 +60,34 @@ def compute_pesq(clean: Wave, est: Wave, sr: int = SAMPLE_RATE, mode: str = "wb"
         return math.nan
 
 
-METRICS = ("pesq", "stoi", "estoi", "csig", "cbak", "covl", "ssnr")
+METRICS = ("si_sdr", "pesq", "stoi", "estoi", "csig", "cbak", "covl", "ssnr")
+
+
+def compute_si_sdr(clean: Wave, est: Wave) -> float:
+    """Scale-invariant SDR in dB (Le Roux et al. 2019), both signals with their mean removed.
+    A silent reference has no defined score (nan). The result is limited to -120..120 dB,
+    so a silent or a perfect estimate gives a finite number."""
+    floor = 1e-12  # the smallest energy ratio reported: -120 dB
+    length = min(len(clean), len(est))
+    c = clean[:length] - clean[:length].mean()
+    e = est[:length] - est[:length].mean()
+
+    clean_energy = np.dot(c, c)
+    if clean_energy == 0:
+        return math.nan
+    target = np.dot(e, c) / clean_energy * c  # the part of the estimate that is the clean signal
+    target_energy = np.dot(target, target)
+    error_energy = np.dot(e - target, e - target)
+    if target_energy == 0:
+        return float(10 * np.log10(floor))
+    return float(10 * np.log10(target_energy / (error_energy + floor * target_energy)))
 
 
 def score_pair(clean: Wave, est: Wave, sr: int = SAMPLE_RATE) -> Scores:
     """Every measure in METRICS, of `est` against the reference `clean`."""
     pesq_wb = compute_pesq(clean, est, sr)
     return {
+        "si_sdr": compute_si_sdr(clean, est),
         "pesq": pesq_wb,
         "stoi": compute_stoi(clean, est, sr),
         "estoi": compute_stoi(clean, est, sr, extended=True),
@@ -116,7 +137,7 @@ def evaluate_estimates(
             }
             for clean, estimates in items
         ]
-        return mean_scores(by_name(resolved(rows)))
+        return mean_scores(by_name(add_improvement(resolved(rows))))
 
 
 def by_name(rows: list[dict[str, Scores]]) -> dict[str, list[Scores]]:
@@ -166,6 +187,18 @@ def load_samples_dir(samples_dir: str | Path) -> Iterator[tuple[Wave, Wave, Wave
         yield clean, noisy, denoised
 
 
+def add_improvement(rows: list[dict[str, Scores]]) -> list[dict[str, Scores]]:
+    """Each clip's denoised minus noisy scores, as an "improvement" row, so its
+    mean is the mean of the per-clip differences."""
+    for row in rows:
+        if "noisy" in row and "denoised" in row:
+            row["improvement"] = {
+                metric: row["denoised"][metric] - row["noisy"][metric]
+                for metric in row["denoised"]
+            }
+    return rows
+
+
 def evaluate_model(
     denoise_fn: Callable[[Wave], Wave],
     pairs: Iterable[tuple[Wave, Wave]],
@@ -201,7 +234,7 @@ def evaluate_model(
         }
         for row in resolved_rows
     ]
-    return mean_scores(by_name(resolved_rows)), fixed
+    return mean_scores(by_name(add_improvement(resolved_rows))), fixed
 
 
 def cache_key(files: Sequence[Path], sample_rate: int) -> list:

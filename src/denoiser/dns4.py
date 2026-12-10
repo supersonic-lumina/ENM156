@@ -17,10 +17,10 @@ sizes in dns4_blobs.txt. See docs/datasets.md.
   stop DIR               stops a download, extract or synthesize running in DIR (the folder it writes to) and
                          everything it started; partial files stay and are continued next time.
 
-  nohup .venv/bin/python -m denoiser.dns4 download /mnt/hdd/dns4/archives > /dev/null 2>&1 &
-  nohup .venv/bin/python -m denoiser.dns4 extract /mnt/hdd/dns4/archives --watch > /dev/null 2>&1 &
-  nohup .venv/bin/python -m denoiser.dns4 synthesize /mnt/hdd/dns4/mixtures_500h > /dev/null 2>&1 &
-  .venv/bin/python -m denoiser.dns4 stop /mnt/hdd/dns4/archives
+  PYTHONPATH=src nohup .venv/bin/python -m denoiser.dns4 download /mnt/hdd/dns4/archives > /dev/null 2>&1 &
+  PYTHONPATH=src nohup .venv/bin/python -m denoiser.dns4 extract /mnt/hdd/dns4/archives --watch > /dev/null 2>&1 &
+  PYTHONPATH=src nohup .venv/bin/python -m denoiser.dns4 synthesize /mnt/hdd/dns4/mixtures_500h > /dev/null 2>&1 &
+  PYTHONPATH=src .venv/bin/python -m denoiser.dns4 stop /mnt/hdd/dns4/archives
 
 Mixtures (defaults as the N-DNS Challenge's noisyspeech_synthesizer): each clip is --seconds long. Its speech is
 random clean files (any language or speaker) joined with 0.2 s of silence between them; files that are mostly

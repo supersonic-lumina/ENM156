@@ -2,7 +2,7 @@
 Plots the per-epoch numbers (losses, lr, validation scores) of one or more training
 runs side by side, from each run's log.txt (its latest session only).
 
-  .venv/bin/python plot_runs.py runs/a runs/b --out curves.png
+  .venv/bin/python src/plot_runs.py runs/a runs/b --out curves.png
 """
 import argparse
 import re

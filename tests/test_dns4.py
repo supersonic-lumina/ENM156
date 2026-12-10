@@ -1,5 +1,5 @@
 """
-Checks denoiser/dns4.py on small made-up data, without network access (the download itself isn't run):
+Checks src/denoiser/dns4.py on small made-up data, without network access (the download itself isn't run):
 
   extract     a 48 kHz WAV comes out at 16 kHz with the same length and tone, other files are copied, unsafe paths
               are skipped, only finished archives are unpacked and marked done, --watch stops once the download is
@@ -25,7 +25,8 @@ import pyarrow.parquet as pq
 import soundfile as sf
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+sys.path.insert(0, str(SRC))
 from denoiser import dns4  # noqa: E402
 from denoiser.data import load_pairs, split_files  # noqa: E402
 from denoiser.make_mixtures import active_power  # noqa: E402
@@ -172,7 +173,7 @@ def test_stop(tmp: Path) -> None:
     sleeper = subprocess.Popen([sys.executable, "-c", "import sys, time; sys.path.insert(0, sys.argv[1]); "
                                 "from denoiser import dns4; from pathlib import Path; "
                                 "lock = dns4.claim(Path(sys.argv[2]), 'extract'); time.sleep(60)",
-                                str(ROOT), str(folder)], stdin=subprocess.DEVNULL)
+                                str(SRC), str(folder)], stdin=subprocess.DEVNULL)
     for _ in range(100):
         if dns4.is_running(folder, "extract"):
             break

@@ -16,7 +16,7 @@ git-ignored. If you keep the datasets somewhere else, set the same keys in
 
 If you only want to train and evaluate on VoiceBank-DEMAND as it is, the
 first one is all you need. The other three are only for making the 8 s
-mixtures with `denoiser/make_mixtures.py`.
+mixtures with `src/denoiser/make_mixtures.py`.
 
 The finished layout:
 
@@ -125,11 +125,11 @@ Each zip unpacks into its own folder (`data/DEMAND-16k/DKITCHEN/ch01.wav`,
 With everything above in place:
 
 ```bash
-.venv/bin/python -m denoiser.make_mixtures vctk_demand data/VCTK-DEMAND-16k-8s
+PYTHONPATH=src .venv/bin/python -m denoiser.make_mixtures vctk_demand data/VCTK-DEMAND-16k-8s
 ```
 
 ```bash
-.venv/bin/python -m denoiser.make_mixtures voicebank data/VoiceBank-DEMAND-16k/mixed_8s
+PYTHONPATH=src .venv/bin/python -m denoiser.make_mixtures voicebank data/VoiceBank-DEMAND-16k/mixed_8s
 ```
 
 and point `data.train_dir` / `data.val_dir` at the output folder (in
@@ -139,7 +139,7 @@ VoiceBank-DEMAND's own.
 
 ## DNSMOS P.835
 
-The no-reference quality model (`sig_bak_ovr.onnx`) that `denoiser/dnsmos.py`
+The no-reference quality model (`sig_bak_ovr.onnx`) that `src/denoiser/dnsmos.py`
 runs:
 
 ```bash
@@ -150,7 +150,7 @@ mkdir -p data/dnsmos
 curl -L -o data/dnsmos/sig_bak_ovr.onnx https://github.com/microsoft/DNS-Challenge/raw/master/DNSMOS/DNSMOS/sig_bak_ovr.onnx
 ```
 
-`python -m denoiser.dnsmos runs/x/model.pt` scores the clean, noisy and
+`PYTHONPATH=src .venv/bin/python -m denoiser.dnsmos runs/x/model.pt` scores the clean, noisy and
 denoised test clips; with `--dns4-dev` it scores the noisy and denoised clips
 of the DNS-4 dev test set (below), which has no clean references, and how
 often the model makes a clip worse. DNSMOS is for comparing outputs, never a
@@ -161,7 +161,7 @@ training loss: a network learns to fool it.
 The ICASSP 2022 DNS Challenge's fullband data, which the Intel N-DNS
 Challenge also trains on: 127 `.tar.bz2` archives (582 GB) of clean speech in
 several languages, noise, room impulse responses and a dev test set of noisy
-clips without clean references, all at 48 kHz. `denoiser/dns4.py` downloads
+clips without clean references, all at 48 kHz. `src/denoiser/dns4.py` downloads
 them and unpacks them at 16 kHz, about 300 GB in all:
 
 | Folder in `datasets_fullband/` | Files | 16 kHz size |
@@ -180,17 +180,17 @@ run at once (`--watch` keeps unpacking archives as they arrive). Both resume
 where they stopped when run again.
 
 ```bash
-nohup .venv/bin/python -m denoiser.dns4 download /mnt/hdd/dns4/archives > /dev/null 2>&1 &
+PYTHONPATH=src nohup .venv/bin/python -m denoiser.dns4 download /mnt/hdd/dns4/archives > /dev/null 2>&1 &
 ```
 
 ```bash
-nohup .venv/bin/python -m denoiser.dns4 extract /mnt/hdd/dns4/archives --watch > /dev/null 2>&1 &
+PYTHONPATH=src nohup .venv/bin/python -m denoiser.dns4 extract /mnt/hdd/dns4/archives --watch > /dev/null 2>&1 &
 ```
 
 The second unpacks into `data.dns4_dir` (`--out` for another folder); set
 `data.dns4_dir` in `config.local.toml` if that isn't `data/dns4`. Progress
 is in `download.log` in the archive folder and `extract.log` in the output
-folder; `python -m denoiser.dns4 stop <folder>` stops either.
+folder; `PYTHONPATH=src .venv/bin/python -m denoiser.dns4 stop <folder>` stops either.
 
 ### Training on DNS-4
 
@@ -198,11 +198,11 @@ The unpacked data is clean speech and noise, not pairs. `synthesize` mixes
 them into train and val parquet files, as the N-DNS Challenge does: 30 s
 clips of random clean files, noise at −5 to 20 dB SNR, the mixture at −35 to
 −15 dBFS. About 1 % of the clean and noise files (chosen by a hash of their
-path) are kept for validation only. See `python -m denoiser.dns4 --help` for
+path) are kept for validation only. See `PYTHONPATH=src .venv/bin/python -m denoiser.dns4 --help` for
 the details and settings.
 
 ```bash
-nohup .venv/bin/python -m denoiser.dns4 synthesize data/dns4/mixtures_500h > /dev/null 2>&1 &
+PYTHONPATH=src nohup .venv/bin/python -m denoiser.dns4 synthesize data/dns4/mixtures_500h > /dev/null 2>&1 &
 ```
 
 500 h (the N-DNS size, `--hours`) takes about 115 GB and roughly an hour
