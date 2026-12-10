@@ -1,16 +1,20 @@
 """
 Checks .github/scripts/check_issues.py: reading the required sections from the
-issue forms, and finding them in an issue's description.
+issue forms, finding them in an issue's description, and skipping deleted issues.
 
   .venv/bin/python tests/test_check_issues.py
 """
+import contextlib
+import io
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".github" / "scripts"))
 from check_issues import (  # noqa: E402
-    MARKER, Field, Template, find_problems, load_templates, review)
+    MARKER, Field, Template, fetch_issue, find_problems, load_templates, review)
 
 TASK = (Field("Context", True, 10), Field("Steps", True, 20), Field("Done when", True, 20),
         Field("Depends on", False, 1))
@@ -167,10 +171,37 @@ def test_review() -> None:
           "the comment starts with the marker, links the template and lists every problem")
 
 
+def test_fetch_issue() -> None:
+    """gh is replaced by what it gives back: its exit status, the response on stdout and,
+    on an error, its message on stderr."""
+    def fetch(returncode: int, stderr: str = "") -> tuple[dict | str | None, str, str]:
+        """What fetch_issue(73) returns ("raised" if it raises), and what it prints to stdout
+        and stderr, when gh answers like that."""
+        answer = subprocess.CompletedProcess([], returncode, '{"number": 73}', stderr)
+        out, err = io.StringIO(), io.StringIO()
+        with (mock.patch("subprocess.run", return_value=answer),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+            try:
+                result = fetch_issue(73)
+            except subprocess.CalledProcessError:
+                result = "raised"
+        return result, out.getvalue(), err.getvalue()
+
+    check(fetch(0) == ({"number": 73}, "", ""), "an issue that exists is returned")
+    check(fetch(1, "gh: This issue was deleted (HTTP 410)\n")
+          == (None, "#73 skipped: deleted\n", ""),
+          "a deleted issue is skipped with a line in the log")
+    check(fetch(1, "gh: HTTP 410\n")[0] is None,
+          "a deleted issue is also skipped when gh's error has no message")
+    check(fetch(1, "gh: Not Found (HTTP 404)\n") == ("raised", "", "gh: Not Found (HTTP 404)\n"),
+          "any other error, like 404, stops the run and shows gh's message")
+
+
 def main() -> None:
     test_templates()
     test_sections()
     test_review()
+    test_fetch_issue()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
 
