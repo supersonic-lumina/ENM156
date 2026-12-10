@@ -146,6 +146,7 @@ SETTINGS: dict[str, dict[str, Setting]] = {
         "learn_decay": Setting(bool),
         "threshold": Setting(float, check=positive),
         "surrogate_slope": Setting(float, check=positive),
+        "surrogate": Setting(str, choices=("fast_sigmoid", "triangle", "arctan")),
         "steps_per_frame": Setting(int, minimum=1),
         "skip": Setting(bool),
         "norm": Setting(bool),
