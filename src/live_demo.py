@@ -20,8 +20,9 @@ work while it runs:
   q  stop
 
 The microphone for other programs is made with PipeWire, which most current Linux
-desktops run. On other systems, install a virtual cable (VB-CABLE on Windows,
-BlackHole on macOS) and pass its input as --send-to: m then switches sending to it.
+desktops run. Elsewhere, install a virtual cable (BlackHole on macOS) and pass its
+input as --send-to: m then switches sending to it. Windows isn't supported at the
+moment, also not in WSL; a recording can still be denoised to a file there.
 --microphone and --speakers pick other devices than the system's defaults.
 
 A recording goes through the same blocks, which also measures whether the model keeps
