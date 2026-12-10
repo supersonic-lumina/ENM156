@@ -106,9 +106,12 @@ def main():
             # one output per crop frame; the history frames are only looked at
             loss = loss_fn(model.forward_valid(x), x[:, history:], y, cfg)
             loss.backward()
-            grad_norms.append(clip_gradients(model, tr["grad_clip"]))
-            opt.step()
             total_loss += loss.item() * len(c)
+            norm = clip_gradients(model, tr["grad_clip"])
+            if tr["grad_clip"] > 0 and not torch.isfinite(norm):  # clipping can't fix it: inf * 0 = nan
+                continue
+            grad_norms.append(norm)
+            opt.step()
         train_loss = total_loss / len(clips)
 
         model.eval()

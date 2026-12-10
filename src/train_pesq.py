@@ -167,7 +167,11 @@ def main():
                 skipped += 1
                 continue
             loss.backward()
-            grad_norms.append(clip_gradients(model, tr["grad_clip"]))
+            norm = clip_gradients(model, tr["grad_clip"])
+            if tr["grad_clip"] > 0 and not torch.isfinite(norm):  # clipping can't fix it: inf * 0 = nan
+                skipped += 1
+                continue
+            grad_norms.append(norm)
             opt.step()
             total_loss += loss.item()
             for name, value in terms.items():
