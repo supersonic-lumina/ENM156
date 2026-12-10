@@ -110,9 +110,12 @@ cp config.local.example.toml config.local.toml
 Open `config.local.toml` and set `data.voicebank_dir` to the folder from step 4. This file is
 yours: it is git-ignored, so anything specific to your machine goes here, such as:
  
-- `train.train_every = 2` (every 2nd clip) or a smaller `train.max_train` if the training audio
-  doesn't fit in RAM
-- a smaller `pesq.batch_size` if a batch doesn't fit in GPU memory
+- a smaller `pesq.batch_size` or `pesq.crop_seconds` if training runs out of GPU memory; what a
+  batch needs grows with both, and with the model's size (for a spiking model also with
+  `snn.steps_per_frame`)
+- with `data.audio_cache = ""` (each run then holds its own copy of the training audio),
+  `train.train_every = 2` (every 2nd clip, all speakers) or a smaller `train.max_train` if that
+  doesn't fit in RAM. With the cache, the default, too little RAM only makes training slower
 - `data.device = "cpu"` to train without a GPU
 
 The shared defaults live in `config.toml` and are documented inline. Don't put personal
@@ -145,7 +148,7 @@ but is much slower.
 | `SyntaxError` or `No module named tomllib` | Your Python is older than 3.11. See step 1. |
 | `OSError: sndfile library not found` | `sudo apt install libsndfile1` |
 | `torch.cuda.is_available()` prints `False` | Check the NVIDIA driver with `nvidia-smi`. On WSL, see the [Windows guide](setup-windows.md#5-gpu-support-optional). |
-| Out of memory while loading data or training | In `config.local.toml`: for RAM, set `train.train_every = 2` or lower `train.max_train`; for GPU memory, lower `pesq.batch_size` |
+| Out of memory while loading data or training | In `config.local.toml`: for GPU memory, lower `pesq.batch_size` or `pesq.crop_seconds`; for RAM (only with `data.audio_cache = ""`), set `train.train_every = 2`, lower `train.max_train`, or turn the cache back on |
 | `No train-*.parquet files in ...` | `data.voicebank_dir` points at the wrong folder. See steps 4 and 5. |
 | `Hash Sum mismatch` during `apt install` or `apt update` | The download is being corrupted on the way, which is common on WSL. Switch to HTTPS with the command below the table, then run `sudo apt clean`, `sudo apt update`, and install again. |
 
