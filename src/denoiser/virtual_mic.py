@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from typing import Any
@@ -183,7 +184,10 @@ class VirtualMicrophone:
         if self.is_default:
             try:
                 self._restore_default()
-            except (subprocess.SubprocessError, OSError):
+            except (subprocess.SubprocessError, OSError) as error:
+                # stopping goes on, so the microphone is still removed, but the listener has to know
+                print(f"Couldn't put the default microphone back ({error}); "
+                      "choose it again in the sound settings.", file=sys.stderr)
                 self.is_default = False
         for process in (self.player, self.loopback):
             if process is None or process.poll() is not None:
