@@ -134,6 +134,9 @@ VCTK + DEMAND mixtures of `make_mixtures vctk_demand`, so the test set played no
 | noisy | 8.45 | 1.971 | 0.921 | 0.787 | 3.346 | 2.443 | 2.632 | 1.68 |
 | GSU-DBNet | 19.41 | 2.864 | 0.946 | 0.861 | 4.147 | 3.444 | 3.515 | 9.39 |
 
+The paper reports PESQ 3.04 for its own model, so this re-implementation scores 0.18 lower; the
+assumed details are the first place to look for the difference.
+
 The weights of that run are in `experiments/gsu_dbnet/best.pt`, with the scores above in `test.txt`.
 To score them again without training:
 
