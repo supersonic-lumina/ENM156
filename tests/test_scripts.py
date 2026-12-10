@@ -171,8 +171,17 @@ def main() -> None:
                                        "--set", "model.type=\"snn\"", "--set", "snn.hidden=[16, 16]",
                                        "--set", "pesq.batch_size=2", "--set", "pesq.crop_seconds=1.0",
                                        "--set", "train.seed=0",
+                                       "--set", "train.optimizer=\"adamw\"", "--set", "train.weight_decay=0.01",
                                        "--set", f"train.output_dir={toml(snn.as_posix())}"], tmp):
-            check((snn / "model.pt").is_file(), "train_pesq.py writes model.pt")
+            check((snn / "model.pt").is_file(), "train_pesq.py writes model.pt (with adamw and weight decay)")
+
+        # train.py again, with adamw and weight decay
+        decayed = runs / "mlp_adamw"
+        if run("train.py (adamw)", [str(SRC / "train.py"), *common, *tiny,
+                                    "--set", "model.hidden=[32]", "--set", "train.batch_size=64",
+                                    "--set", "train.optimizer=\"adamw\"", "--set", "train.weight_decay=0.01",
+                                    "--set", f"train.output_dir={toml(decayed.as_posix())}"], tmp):
+            check((decayed / "model.pt").is_file(), "train.py trains with adamw and weight decay")
 
         # train_filterbank.py
         fb = runs / "filterbank"
