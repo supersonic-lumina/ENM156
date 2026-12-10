@@ -68,7 +68,7 @@ spiking = true # false: smooth neurons instead of spikes; not a spiking network,
 rate_weight = 0.0 # train_pesq.py: loss weight on the mean spikes per neuron per step, for fewer spikes; 0 = off
 
 [energy]
-# evaluate.py's cost estimate (denoiser/snn/stats.py): pJ per operation of each type. The defaults are the
+# evaluate.py's cost estimate (src/denoiser/snn/stats.py): pJ per operation of each type. The defaults are the
 # usual 45 nm figures (Horowitz 2014, 32-bit float), a convention for comparing networks, not a measurement;
 # change them to see how another assumption shifts the comparison. Every model type is counted the same way.
 mac = 4.6 # one multiply-accumulate of the network (a weight times a value, added up)

@@ -1,7 +1,7 @@
 """
 Checks the whole-pipeline cost estimate of src/denoiser/snn/stats.py: the
 STFT and features around the network, or a learned filterbank in place of the
-STFT, and the [energy] table, for every model type.
+STFT, the [energy] table, and extra cost terms, for every model type.
 
   .venv/bin/python tests/test_cost.py
 """
@@ -112,15 +112,25 @@ def main() -> None:
         checks["filterbank synthesis by hand"] = close(parts_fb["synthesis"], 64 * 32 + 32)  # decoder, OLA
         checks["frames per second: one per filterbank stride"] = close(frames_per_second(banked), 16000 / 16)
 
-    # every model type: the same lines, and the total is the network plus the STFT & features
+    # every model type: an extra cost term is printed and added to the total, and it sees the
+    # spikes of a spiking model only
+    seen: dict[str, list[float] | None] = {}
+
+    def dummy(model: torch.nn.Module, cfg: dict, per_frame_spikes: list[float] | None) -> dict[str, float]:
+        seen[cfg["model"]["type"]] = per_frame_spikes
+        return {"ops": 100, "pj": 7.0}
+
     for kind in ("mlp", "tcn", "snn"):
         cfg = config(model={"type": kind})
         meter = measured(make_model(cfg), cfg)
-        cost = meter.cost(cfg)
+        cost = meter.cost(cfg, terms={"dummy": dummy})
         labels = [label for label, _ in cost_lines(cost, cfg)]
-        checks[f"{kind}: lines"] = labels == ["network", "STFT & features", "total"]
-        checks[f"{kind}: total"] = close(cost["pj"], cost["network_pj"] + cost["pipeline"]["pj"])
+        checks[f"{kind}: lines"] = labels == ["network", "STFT & features", "dummy", "total"]
+        checks[f"{kind}: dummy in total"] = close(cost["pj"], cost["network_pj"] + cost["pipeline"]["pj"] + 7.0)
         checks[f"{kind}: same STFT & features"] = close(cost["pipeline"]["ops"], sum(parts.values()))
+    checks["term gets spikes of snn only"] = (seen["mlp"] is None and seen["tcn"] is None
+                                              and len(seen["snn"] or []) == 2)
+    checks["no terms unless passed"] = meter.cost(cfg)["terms"] == {}
     # spiking network: neuron updates counted on their own; bias adds at the synop energy
     net = meter.model
     checks["snn neuron updates"] = cost["neuron_updates"] == (24 + 16 + net.n_out) * net.steps_per_frame

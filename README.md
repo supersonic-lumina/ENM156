@@ -127,11 +127,8 @@ depend on the clips):
 A spiking network (`model.type = "snn"`) also shows neuron updates, synops
 with its spike rates, and bias adds on the network line.
 
-`network` is the model alone. Logs from before this estimate show only that
-line, and for a spiking network or a learned filterbank it is counted
-differently now (neuron updates on their own, bias adds, and one frame per
-filterbank stride instead of per `stft.hop`), so compare with old logs only
-for an MLP or a TCN on the STFT.
+`network` is the model alone. Compare it with old logs only for an MLP or a
+TCN on the STFT.
 
 `STFT & features` is everything around it: the STFT (window and real FFT, also
 of the long window), the model's input features, applying its output to the
@@ -140,7 +137,8 @@ is counted as N·log2(N) multiply-adds. The pJ per operation type (MAC,
 synaptic operation, neuron update, FFT multiply-add, memory bit) are set in
 `[energy]` in config.toml. Their defaults are the usual 45 nm figures
 (Horowitz 2014): a convention for comparing networks with each other, not a
-measurement.
+measurement. To try another cost term locally, without changing `stats.py`,
+pass it from your own script: `CostMeter.cost(cfg, terms={name: fn})`.
 
 ### Plotting
 

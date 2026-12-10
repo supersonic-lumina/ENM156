@@ -15,11 +15,11 @@ from denoiser.snn.nets import LIFNet  # noqa: E402
 from denoiser.snn.stats import ENERGY_PJ, CostMeter, fan_out, macs_per_frame  # noqa: E402
 
 
-def close(a, b):
+def close(a: float, b: float) -> bool:
     return abs(a - b) < 1e-6 * max(1, abs(b))
 
 
-def main():
+def main() -> None:
     torch.manual_seed(0)
     checks = {}
 
