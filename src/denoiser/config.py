@@ -213,6 +213,9 @@ SETTINGS: dict[str, dict[str, Setting]] = {
         "mse_scale": Setting(float, check=positive),  # divides the MSE term
         "stoi_weight": Setting(float, minimum=0),
         "stoi_scale": Setting(float, check=positive),
+        "si_sdr_weight": Setting(float, minimum=0),
+        "si_sdr_scale": Setting(float, check=positive),
+        "si_sdr_max": Setting(float, check=positive),
         "init_from": Setting(str),
         "batch_size": Setting(int, minimum=1),
         "crop_seconds": Setting(float, check=positive),

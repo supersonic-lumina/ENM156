@@ -1,14 +1,16 @@
 """
 Trains the same denoiser as `train.py`, but with a PESQ loss on whole clips
-instead of MSE on frames; optionally mixed with `train.py`'s MSE and a STOI
-loss (`pesq.mse_weight`, `pesq.stoi_weight`; see `config.toml`). With
+instead of MSE on frames; optionally mixed with `train.py`'s MSE, a STOI
+loss and SI-SDR (`pesq.mse_weight`, `pesq.stoi_weight`, `pesq.si_sdr_weight`;
+see `config.toml`). With
 `pesq.pesq_weight = 0` it trains without the PESQ loss, for example on MSE
 alone. Each batch is a piece of pesq.crop_seconds from a random start in
 each of a few clips; clips shorter than that are left out, so every batch
 has the same shape. The model runs on every frame, the output is turned
 back into audio and scored with a differentiable PESQ estimate against the
-clean piece. Model and STFT settings come from `config.toml`, like `train.py`;
-clips per batch is `pesq.batch_size`.
+clean piece. After every epoch the log shows the PESQ estimate and the SI-SDR
+of the validation clips. Model and STFT settings come from `config.toml`, like
+`train.py`; clips per batch is `pesq.batch_size`.
 
   .venv/bin/python src/train_pesq.py --set train.output_dir=runs/pesq
   .venv/bin/python src/train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0 \
@@ -17,8 +19,12 @@ clips per batch is `pesq.batch_size`.
       --set train.epochs=5 --set train.output_dir=runs/x_pesq     # fine-tune a trained model
 """
 import argparse
+import math
 import random
+from collections.abc import Sequence
+from typing import Any
 
+import numpy as np
 import torch
 
 from denoiser.config import (UNCHECKED, add_config_args, describe_device, get_device, load_config,
@@ -47,16 +53,31 @@ def loss_to_mos(loss, factor):
     return 0.999 + 4 / (1 + torch.exp(-1.3669 * mos + 3.8224))
 
 
-LOSS_WEIGHTS = ("pesq_weight", "mse_weight", "stoi_weight")
+def si_sdr(clean: torch.Tensor, est: torch.Tensor, max_db: float = 120.0) -> torch.Tensor:
+    """Scale-invariant SDR in dB of each clip, (..., samples) -> (...): evaluate.py's
+    compute_si_sdr, but differentiable. The score tops out at `max_db`; 120 dB is
+    compute_si_sdr's own limit. A silent reference gives nan, a silent estimate -120."""
+    length = min(clean.shape[-1], est.shape[-1])
+    c = clean[..., :length] - clean[..., :length].mean(-1, keepdim=True)
+    e = est[..., :length] - est[..., :length].mean(-1, keepdim=True)
+    target = (e * c).sum(-1, keepdim=True) / c.pow(2).sum(-1, keepdim=True) * c
+    target_energy = target.pow(2).sum(-1)
+    error_energy = (e - target).pow(2).sum(-1)
+    ratio = target_energy / (error_energy + 10 ** (-max_db / 10) * target_energy)
+    ratio = torch.where(target_energy == 0, torch.zeros_like(ratio), ratio)  # a silent estimate: 0, not 0 / 0
+    return 10 * torch.log10(ratio.clamp_min(1e-12))
+
+
+LOSS_WEIGHTS = ("pesq_weight", "mse_weight", "stoi_weight", "si_sdr_weight")
 
 
 class CombinedLoss:
-    """The PESQ, MSE and STOI terms, each included when its weight in [pesq]
-    is above 0. Each term is divided by its typical size (the *_scale
+    """The PESQ, MSE, STOI and SI-SDR terms, each included when its weight in
+    [pesq] is above 0. Each term is divided by its typical size (the *_scale
     settings), so the weights say how much a term counts next to the PESQ
     loss (~1). Returns the total and, for printing, the estimated PESQ (also
-    when its weight is 0), the MSE and the STOI (higher PESQ and STOI are
-    better, lower MSE)."""
+    when its weight is 0), the MSE, the STOI and the SI-SDR (higher PESQ, STOI
+    and SI-SDR are better, lower MSE)."""
 
     def __init__(self, cfg: dict, device: torch.device, sample_rate: int) -> None:
         self.cfg, self.p = cfg, cfg["pesq"]
@@ -91,22 +112,37 @@ class CombinedLoss:
         if self.stoi is not None:
             terms["stoi"] = -self.stoi(est, clean).mean()
             total = total + self.p["stoi_weight"] * (1 - terms["stoi"]) / self.p["stoi_scale"]
+        if self.p["si_sdr_weight"]:
+            terms["si_sdr"] = si_sdr(clean, est, self.p["si_sdr_max"]).mean()
+            total = total - self.p["si_sdr_weight"] * terms["si_sdr"] / self.p["si_sdr_scale"]
         if getattr(model, "spike_rate", None) is not None:  # spiking model: spikes per neuron per step
             terms["rate"] = model.spike_rate
             total = total + self.cfg["snn"]["rate_weight"] * terms["rate"]
         return total, terms
 
 
-def mean_mos(pesq_loss, pairs, cfg, device, step, model=None):
-    """Mean PESQ estimate over the clips, one clip at a time. Without a model
-    it scores the noisy input itself (the baseline to beat)."""
-    total = 0.0
+def val_scores(pesq_loss: torch.nn.Module, pairs: Sequence[tuple[np.ndarray, np.ndarray]],
+               cfg: dict[str, Any], device: torch.device, step: int,
+               model: torch.nn.Module | None = None) -> dict[str, float]:
+    """Mean PESQ estimate and SI-SDR (dB) over the clips, one clip at a time.
+    Without a model it scores the noisy input itself (the baseline to beat).
+    A clip with a silent reference has no SI-SDR and is left out of that mean."""
+    mos, sdr = [], []
     with torch.no_grad():
         for pair in pairs:
             noisy, clean = whole_clip(pair, device, step)
             est = enhance(model, noisy, cfg) if model is not None else noisy
-            total += pesq_loss.mos(clean, est).item()
-    return total / len(pairs)
+            mos.append(pesq_loss.mos(clean, est).item())
+            sdr.append(si_sdr(clean, est).item())
+    defined = [value for value in sdr if not math.isnan(value)]
+    return {
+        "PESQ": sum(mos) / len(mos),
+        "SI_SDR": sum(defined) / len(defined) if defined else math.nan,
+    }
+
+
+def scores_text(scores: dict[str, float]) -> str:
+    return "  ".join(f"val_{name}={value:.3f}" for name, value in scores.items())
 
 
 def main():
@@ -147,7 +183,7 @@ def main():
     step = round(cfg["pesq"]["crop_step"] * sr)
     saver = CheckpointSaver(tr["save_checkpoints"], out_dir, higher_is_better=True, metric="val_PESQ")
 
-    print(f"noisy val_PESQ (baseline): {mean_mos(criterion.pesq, val, cfg, device, step):.3f}")
+    print(f"noisy (baseline): {scores_text(val_scores(criterion.pesq, val, cfg, device, step))}")
     size = cfg["pesq"]["batch_size"]
     batches = range(0, len(train) - size + 1, size)  # the last partial batch is left out: one shape
     schedule, n_steps = LrSchedule(tr, len(batches)), 0
@@ -183,13 +219,13 @@ def main():
         terms_text = "  ".join(f"{name}={value.item() / n_done:.4f}" for name, value in term_sums.items())
 
         model.eval()
-        val_pesq = mean_mos(criterion.pesq, val, cfg, device, step, model)
-        print(f"epoch {epoch:3d}  train_loss={train_loss:.4f} ({terms_text})  val_PESQ={val_pesq:.3f}  "
+        scores = val_scores(criterion.pesq, val, cfg, device, step, model)
+        print(f"epoch {epoch:3d}  train_loss={train_loss:.4f} ({terms_text})  {scores_text(scores)}  "
               f"lr={lr:.1e}"
               + (f"  (skipped {skipped} non-finite batches)" if skipped else ""))
-        saver.epoch_done(model, cfg, epoch, val_pesq)
+        saver.epoch_done(model, cfg, epoch, scores["PESQ"])
 
-    saver.finish(model, cfg, out_dir / "model.pt", tr["epochs"], val_pesq)
+    saver.finish(model, cfg, out_dir / "model.pt", tr["epochs"], scores["PESQ"])
 
     if tr["num_samples"]:
         save_samples(model, sample_ladder(cfg), cfg, device, out_dir)
