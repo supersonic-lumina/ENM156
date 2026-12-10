@@ -149,7 +149,7 @@ The `tests` workflow ([tests.yml](.github/workflows/tests.yml)) runs on every PR
 
 When you add tests:
 - **A new test file** is named `tests/test_<area>.py`, so the workflow finds it. Start it with a docstring saying what it checks, like the others, and add it to the list in the README.
-- **A new script** gets a run in `tests/test_scripts.py`, which runs every script end to end on a tiny fake dataset.
+- **A new script** gets a test too. If it needs the dataset, add a run to `tests/test_scripts.py`, which runs the scripts on a tiny fake dataset. If it doesn't, give it a test file of its own, like `tests/test_plot_runs.py`.
 - **A new setting** needs no test of its own for its allowed values: `tests/test_config.py` compares `SETTINGS` and `config.toml`.
 - Keep them independent of the machine, like the existing ones: no dataset, no downloads, output only in a temporary folder.
 
