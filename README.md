@@ -45,8 +45,16 @@ git clone https://github.com/supersonic-lumina/ENM156.git
 cd ENM156
 ```
 ```bash
+sudo apt update && sudo apt install python3-venv python3-dev build-essential   # pesq compiles a C extension
+```
+```bash
 python3 -m venv .venv
 ```
+
+NVIDIA cards older than the GTX 16xx series, and machines without a GPU, need a different PyTorch
+build, installed before the next command: see
+[step 3 of the Linux guide](docs/setup-linux.md#3-create-the-environment-and-install-dependencies).
+
 ```bash
 .venv/bin/pip install -r requirements.txt
 ```

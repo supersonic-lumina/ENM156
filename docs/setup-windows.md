@@ -82,7 +82,9 @@ nvidia-smi
    You should see a table with your GPU. If the command isn't found, update your Windows
    driver and run `wsl --update` and `wsl --shutdown` from PowerShell, then reopen Ubuntu.
  
-Without a supported GPU, everything still runs on the CPU, only slower.
+Which PyTorch build your card needs is in
+[step 3 of the Linux guide](setup-linux.md#3-create-the-environment-and-install-dependencies).
+Without an NVIDIA GPU, everything runs on the CPU, only slower.
  
 ## 6. Performance (optional)
  
