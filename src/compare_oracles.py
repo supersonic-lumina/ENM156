@@ -16,8 +16,8 @@ These are upper bounds: what a denoiser predicting the mask perfectly would
 reach, not what one will. Runs on the CPU: every clip has its own length,
 and on the GPU each new length is tuned again.
 
-  .venv/bin/python compare_oracles.py --filterbank runs/filterbank/filterbank.pt
-  .venv/bin/python compare_oracles.py --stft 128/32 --filterbank runs/fb_k128_s32/filterbank.pt
+  .venv/bin/python src/compare_oracles.py --filterbank runs/filterbank/filterbank.pt
+  .venv/bin/python src/compare_oracles.py --stft 128/32 --filterbank runs/fb_k128_s32/filterbank.pt
 """
 import argparse
 
@@ -30,11 +30,6 @@ from denoiser.filterbank import load_filterbank, snr, stft_oracle
 from evaluate import score_pair
 
 SEGMENT = 512  # samples per frame for the speech / pause split
-
-
-def si_sdr(est, ref):
-    ref_part = (est * ref).sum() / ref.pow(2).sum().clamp(min=1e-8) * ref
-    return snr(est, ref_part)
 
 
 def speech_samples(clean):
@@ -73,7 +68,7 @@ def main():
 
     print(f"Ideal masks on {args.num_clips} test clips (ratio = |S| / (|S| + |N|), "
           f"clip = min(|S| / |X|, 1))")
-    rows = {name: {"snr": [], "si_sdr": [], "pesq": [], "stoi": [], "estoi": []} for name in methods}
+    rows = {name: {"snr": [], "pesq": [], "stoi": [], "estoi": []} for name in methods}
     energy = {name: np.zeros(4) for name in methods}  # noise pause, error pause, noise speech, error speech
     with torch.no_grad():
         for noisy, clean in load_pairs(split_files(cfg, "test"), args.num_clips, sr):
@@ -85,7 +80,6 @@ def main():
                 error = (est - clean).pow(2)
                 r = rows[name]
                 r["snr"].append(snr(est, clean).item())
-                r["si_sdr"].append(si_sdr(est, clean).item())
                 for metric, value in score_pair(clean.numpy(), est.numpy(), sr).items():
                     r.setdefault(metric, []).append(value)
                 energy[name] += [noise[~speech].sum().item(), error[~speech].sum().item(),
@@ -98,7 +92,7 @@ def main():
         e = energy[name]
         pause, speech = (10 * np.log10(e[0] / max(e[1], 1e-12)),
                          10 * np.log10(e[2] / max(e[3], 1e-12)))
-        print(f"{name:42s}{np.mean(r['snr']):7.2f}{np.mean(r['si_sdr']):8.2f}{pause:7.1f}"
+        print(f"{name:42s}{np.mean(r['snr']):7.2f}{np.nanmean(r['si_sdr']):8.2f}{pause:7.1f}"
               f"{speech:8.1f}{np.nanmean(r['pesq']):7.3f}{np.mean(r['stoi']):7.3f}"
               f"{np.mean(r['estoi']):7.3f}{np.nanmean(r['csig']):7.3f}"
               f"{np.nanmean(r['cbak']):7.3f}{np.nanmean(r['covl']):7.3f}"

@@ -6,11 +6,11 @@ Each training example is a crop of train.crop_frames consecutive frames
 from one clip, plus the earlier frames the model looks back at (its
 context); crop_frames = 1 with the MLP is plain shuffled single frames.
 What goes in and out of the model is set in config.toml (see
-denoiser/pipeline.py); personal settings go in config.local.toml.
+src/denoiser/pipeline.py); personal settings go in config.local.toml.
 
-  .venv/bin/python train.py
-  .venv/bin/python train.py --set stft.long_factor=0 --set train.output_dir=runs/short_only
-  .venv/bin/python train.py --set model.type=tcn --set train.crop_frames=200
+  .venv/bin/python src/train.py
+  .venv/bin/python src/train.py --set stft.long_factor=0 --set train.output_dir=runs/short_only
+  .venv/bin/python src/train.py --set model.type=tcn --set train.crop_frames=200
 """
 import argparse
 import sys
@@ -55,7 +55,7 @@ def evaluate_loss(model, waves, cfg, device):
 def main():
     print("DEPRECATED: train.py will be removed. Use train_pesq.py instead, which trains the same models\n"
           "on pieces of pesq.crop_seconds of audio instead of frame crops. For MSE-only training like train.py's:\n"
-          "  .venv/bin/python train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0\n"
+          "  .venv/bin/python src/train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0\n"
           "To continue from a checkpoint, use --set pesq.init_from=runs/<run>/model.pt instead of train.init_from.", file=sys.stderr)
 
     ap = argparse.ArgumentParser(description=__doc__,

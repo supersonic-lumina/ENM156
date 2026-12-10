@@ -30,6 +30,7 @@ import soundfile as sf
 from fake_audio import noise, speech  # tests/ is on the path: this file's folder
 
 ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "src"
 SR = 16000
 
 failures: list[str] = []
@@ -110,10 +111,10 @@ def toml(value: str) -> str:
 
 
 def run(what: str, args: list[str], cwd: Path) -> bool:
-    """Runs `python <args>` (from cwd, with the repository importable) and
+    """Runs `python <args>` (from cwd, with src/ importable) and
     checks it exits 0; on failure, prints the end of its output."""
     start = time.time()
-    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    env = {**os.environ, "PYTHONPATH": str(SRC)}
     proc = subprocess.run([sys.executable, *args], cwd=cwd, env=env, capture_output=True,
                           text=True, timeout=600)
     ok = proc.returncode == 0
@@ -154,7 +155,7 @@ def main() -> None:
 
         # train.py: the default MLP, small
         mlp = runs / "mlp"
-        if run("train.py", [str(ROOT / "train.py"), *common, *tiny,
+        if run("train.py", [str(SRC / "train.py"), *common, *tiny,
                             "--set", "model.hidden=[32]", "--set", "train.batch_size=64",
                             "--set", f"train.output_dir={toml(mlp.as_posix())}"], tmp):
             check((mlp / "model.pt").is_file() and (mlp / "log.txt").is_file()
@@ -164,7 +165,7 @@ def main() -> None:
         # train_pesq.py: a small spiking network, on make_mixtures' output
         snn = runs / "snn"
         mixed = (data / "mixed_vctk_demand").as_posix()
-        if run("train_pesq.py (snn)", [str(ROOT / "train_pesq.py"), *common, *tiny,
+        if run("train_pesq.py (snn)", [str(SRC / "train_pesq.py"), *common, *tiny,
                                        "--set", f"data.train_dir={toml(mixed)}",
                                        "--set", f"data.val_dir={toml(mixed)}",
                                        "--set", "model.type=\"snn\"", "--set", "snn.hidden=[16, 16]",
@@ -184,7 +185,7 @@ def main() -> None:
 
         # train_filterbank.py
         fb = runs / "filterbank"
-        if run("train_filterbank.py", [str(ROOT / "train_filterbank.py"), *common,
+        if run("train_filterbank.py", [str(SRC / "train_filterbank.py"), *common,
                                        "--set", "filterbank.filters=16", "--set", "filterbank.epochs=1",
                                        "--set", "filterbank.batch_size=2", "--set", "filterbank.crop_seconds=1.0",
                                        "--set", "filterbank.max_train=4", "--set", "filterbank.max_val=2",
@@ -193,18 +194,18 @@ def main() -> None:
 
         # evaluation and the tools that use a trained model
         if (mlp / "model.pt").is_file():
-            run("evaluate.py --model", [str(ROOT / "evaluate.py"), *common, "--model", str(mlp / "model.pt"),
+            run("evaluate.py --model", [str(SRC / "evaluate.py"), *common, "--model", str(mlp / "model.pt"),
                                         "--num-clips", "2"], tmp)
-            run("evaluate.py on samples", [str(ROOT / "evaluate.py"), *common, "--model", "",
+            run("evaluate.py on samples", [str(SRC / "evaluate.py"), *common, "--model", "",
                                            "--samples-dir", str(mlp / "samples")], tmp)
-            run("make_samples.py", [str(ROOT / "make_samples.py"), *common, "--set", "train.num_samples=2",
+            run("make_samples.py", [str(SRC / "make_samples.py"), *common, "--set", "train.num_samples=2",
                                     str(mlp / "model.pt")], tmp)
         if (snn / "model.pt").is_file():
-            if run("prune.py", [str(ROOT / "prune.py"), *common, str(snn / "model.pt"),
+            if run("prune.py", [str(SRC / "prune.py"), *common, str(snn / "model.pt"),
                                 str(runs / "pruned.pt"), "--keep", "0.5"], tmp):
                 check((runs / "pruned.pt").is_file(), "prune.py writes the pruned checkpoint")
         if (fb / "filterbank.pt").is_file():
-            run("compare_oracles.py", [str(ROOT / "compare_oracles.py"), *common, "--num-clips", "2",
+            run("compare_oracles.py", [str(SRC / "compare_oracles.py"), *common, "--num-clips", "2",
                                        "--filterbank", str(fb / "filterbank.pt")], tmp)
 
     print(f"\n{len(failures)} failed" if failures else "\nall passed")

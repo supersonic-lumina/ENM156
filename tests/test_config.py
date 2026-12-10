@@ -9,7 +9,7 @@ Checks the settings files, without a dataset:
   - a checkpoint with values SETTINGS doesn't allow is refused, unless unchecked
   - a run's config.toml loads back to the same settings, except the machine
     and output settings, which it lists as comments instead
-  - SETTINGS (denoiser/config.py) and config.toml list the same settings, and
+  - SETTINGS (src/denoiser/config.py) and config.toml list the same settings, and
     every default is valid
   - every file in experiments/ loads and only sets keys config.toml knows
   - the log starts with the command
@@ -29,7 +29,7 @@ from pathlib import Path
 import torch
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 from denoiser.config import (MACHINE_SETTINGS, OUTPUT_SETTINGS, SETTINGS, UNCHECKED,  # noqa: E402
                              add_config_args, check_value, load_config, read_toml, save_run_config)
 from denoiser.model import load_checkpoint, make_model, save_checkpoint  # noqa: E402

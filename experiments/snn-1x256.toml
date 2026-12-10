@@ -1,9 +1,9 @@
 # The 1 x 256 recurrent SNN of runs/snn_1x256 (RESULTS_2026-11-15_SNN_size_pruning.md):
 # test PESQ 2.845, STOI 0.931, about 77 min on CPU or 30 min on an RX 7900 XTX.
 #
-#   .venv/bin/python train_pesq.py --config experiments/snn-1x256.toml --set train.output_dir=runs/snn_1x256
+#   .venv/bin/python src/train_pesq.py --config experiments/snn-1x256.toml --set train.output_dir=runs/snn_1x256
 #
-# Trained on the VCTK + DEMAND 8 s mixtures (denoiser/make_mixtures.py vctk_demand): point
+# Trained on the VCTK + DEMAND 8 s mixtures (src/denoiser/make_mixtures.py vctk_demand): point
 # data.train_dir and data.val_dir at them in config.local.toml. Tested on VoiceBank-DEMAND.
 
 [stft]
