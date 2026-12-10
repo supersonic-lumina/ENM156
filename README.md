@@ -139,21 +139,20 @@ real time the model needs, or the answer to a key that couldn't do its job. Thes
 The sound is delayed by one frame (`stft.n_fft` samples, 32 ms with the defaults) plus the sound card's
 own delay. In the other program, turn its own noise suppression off, or you hear both.
 
-The microphone for other programs is made with PipeWire, which most current Linux desktops run. On
-Windows and macOS a program can't make one without a driver: install a virtual cable (VB-CABLE on
-Windows, BlackHole on macOS), find its input with `--list-devices` and pass it as `--send-to`; `m` then
-switches sending to it, and the other program picks the cable's output as its microphone.
+The microphone for other programs is made with PipeWire, which most current Linux desktops run.
+Elsewhere a program can't make one without a driver: install a virtual cable (BlackHole on macOS),
+find its input with `--list-devices` and pass it as `--send-to`; `m` then switches sending to it, and
+the other program picks the cable's output as its microphone.
 `--microphone` and `--speakers` choose other devices than the system's defaults.
 
-On WSL, sound goes through WSLg to Windows, and the script only reaches it once ALSA is bridged to
-WSLg's PulseAudio server; when it can't open a sound device it prints the steps. `--latency high` helps
-if the sound crackles there. A microphone for other programs can't be made from inside WSL.
+The live demo isn't supported on Windows at the moment, also not in WSL. Denoising a recording to a
+file with `--input` and `--output` works there.
 
 A recording runs through the same blocks as live sound, and the script prints how much of real time the
 model needs on your machine, so you can tell whether it would keep up live.
 
 The microphone and the speakers need the `sounddevice` package, which is not installed with
-`requirements.txt` (`.venv/bin/pip install sounddevice`; on Linux also `sudo apt install libportaudio2`).
+`requirements.txt`: see [step 7 of the Linux setup](docs/setup-linux.md#7-live-demo-optional).
 `--input` with `--output` works without it. A model trained with `stft.causal = false` or on a learned
 filterbank can't run live; it still denoises a recording.
 
