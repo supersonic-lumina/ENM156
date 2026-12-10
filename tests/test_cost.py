@@ -1,13 +1,14 @@
 """
-Checks the whole-pipeline cost estimate of denoiser/snn/stats.py: the STFT
-and features around the network, the [energy] table, and extra cost
-terms, for every model type.
+Checks the whole-pipeline cost estimate of src/denoiser/snn/stats.py: the
+STFT and features around the network, or a learned filterbank in place of the
+STFT, and the [energy] table, for every model type.
 
   .venv/bin/python tests/test_cost.py
 """
 import copy
 import math
 import sys
+import tempfile
 from pathlib import Path
 
 import torch
@@ -15,9 +16,10 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from denoiser.config import ROOT, merge, read_toml  # noqa: E402
 from denoiser.model import make_model  # noqa: E402
+from denoiser.filterbank import Filterbank, save_filterbank  # noqa: E402
 from denoiser.pipeline import features  # noqa: E402
-from denoiser.snn.stats import (ENERGY_PJ, PJ_PER_MAC, WEIGHT_BITS, CostMeter, cost_lines,  # noqa: E402
-                                macs_per_frame, pipeline_ops)
+from denoiser.snn.stats import (ENERGY_PJ, WEIGHT_BITS, CostMeter, cost_lines,  # noqa: E402
+                                frames_per_second, macs_per_frame, pipeline_ops)
 
 
 def close(a: float, b: float) -> bool:
@@ -48,9 +50,9 @@ def main() -> None:
     torch.manual_seed(0)
     checks = {}
 
-    # config.toml's [energy] reproduces the defaults, which are the old constants
+    # config.toml's [energy] holds the defaults: the 45 nm figures
     checks["config.toml energy = defaults"] = read_toml(ROOT / "config.toml")["energy"] == ENERGY_PJ
-    checks["mac default unchanged"] = PJ_PER_MAC == 4.6 and ENERGY_PJ["synop"] == 0.9
+    checks["45 nm figures"] = ENERGY_PJ["mac"] == 4.6 and ENERGY_PJ["synop"] == 0.9
 
     # STFT & features by hand, mask output, no long window: N = 128, F = 65, hop 80
     cfg = config()
@@ -69,9 +71,10 @@ def main() -> None:
     checks["n_fft doubled: front/back end grows"] = big["pipeline"]["ops"] > 2 * small["pipeline"]["ops"]
     checks["n_fft doubled: network unchanged"] = (big["network_pj"] == small["network_pj"]
                                                   and big["macs"] == small["macs"])
-    checks["network energy = old estimate"] = close(small["network_pj"], macs_per_frame(model) * 4.6)
-    checks["no settings: network only, as before"] = (CostMeter(model).cost()["pj"] == small["network_pj"]
-                                                      and CostMeter(model).cost()["pipeline"] is None)
+    checks["network energy = MACs at 4.6 pJ"] = close(small["network_pj"], macs_per_frame(model) * 4.6)
+    checks["no settings: network only"] = (CostMeter(model).cost()["pj"] == small["network_pj"]
+                                           and CostMeter(model).cost()["pipeline"] is None)
+    checks["frames per second: one per stft.hop"] = close(frames_per_second(cfg), 16000 / 80)
     checks["total = network + pipeline"] = close(small["pj"], small["network_pj"] + small["pipeline"]["pj"])
 
     # a long window adds its own window, FFT, power, pooling and log1p
@@ -95,33 +98,29 @@ def main() -> None:
     macs = macs_per_frame(model)
     checks["energy: fft_mac"] = close(cost["pipeline"]["pj"], cost["pipeline"]["ops"])
     checks["energy: mac and memory_bit"] = close(cost["network_pj"], macs * 2.0 + macs * WEIGHT_BITS * 0.5)
-    try:
-        CostMeter(model).cost(config(energy={"mac": "a lot"}))
-        checks["energy: not a number refused"] = False
-    except SystemExit:
-        checks["energy: not a number refused"] = True
 
-    # an extra cost term is printed and added to the total; it sees the spikes of a spiking model
-    seen = {}
+    # a learned filterbank in place of the STFT: its encoder and decoder, and one frame per stride
+    with tempfile.TemporaryDirectory() as tmp:
+        fb = {"filters": 64, "kernel": 32, "stride": 16, "relu": True}
+        path = Path(tmp) / "filterbank.pt"
+        save_filterbank(Filterbank(**fb), fb, path)
+        banked = config(model={"filterbank": str(path)})
+        parts_fb = pipeline_ops(banked)
+        checks["filterbank analysis by hand"] = close(parts_fb["analysis"], 64 * 32 + 64)  # encoder, relu
+        checks["filterbank features and output"] = (close(parts_fb["features"], 2 * 64)
+                                                    and close(parts_fb["output"], 64))
+        checks["filterbank synthesis by hand"] = close(parts_fb["synthesis"], 64 * 32 + 32)  # decoder, OLA
+        checks["frames per second: one per filterbank stride"] = close(frames_per_second(banked), 16000 / 16)
 
-    def dummy(model: torch.nn.Module, cfg: dict, per_frame_spikes: list[float] | None) -> dict[str, float]:
-        seen[cfg["model"]["type"]] = per_frame_spikes
-        return {"ops": 100, "pj": 7.0}
-
+    # every model type: the same lines, and the total is the network plus the STFT & features
     for kind in ("mlp", "tcn", "snn"):
         cfg = config(model={"type": kind})
         meter = measured(make_model(cfg), cfg)
-        cost = meter.cost(cfg, terms={"dummy": dummy})
+        cost = meter.cost(cfg)
         labels = [label for label, _ in cost_lines(cost, cfg)]
-        checks[f"{kind}: lines"] = labels == ["network", "STFT & features", "dummy", "total"]
-        checks[f"{kind}: dummy in total"] = close(cost["pj"], cost["network_pj"] + cost["pipeline"]["pj"] + 7.0)
+        checks[f"{kind}: lines"] = labels == ["network", "STFT & features", "total"]
+        checks[f"{kind}: total"] = close(cost["pj"], cost["network_pj"] + cost["pipeline"]["pj"])
         checks[f"{kind}: same STFT & features"] = close(cost["pipeline"]["ops"], sum(parts.values()))
-    checks["term gets spikes of snn only"] = (seen["mlp"] is None and seen["tcn"] is None
-                                              and len(seen["snn"]) == 2)
-    cfg = config(model={"type": "snn"})
-    meter = measured(make_model(cfg), cfg)
-    cost = meter.cost(cfg)
-    checks["no terms unless passed"] = cost["terms"] == {}
     # spiking network: neuron updates counted on their own; bias adds at the synop energy
     net = meter.model
     checks["snn neuron updates"] = cost["neuron_updates"] == (24 + 16 + net.n_out) * net.steps_per_frame

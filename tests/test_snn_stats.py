@@ -12,7 +12,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from denoiser.nets import MLP, TCN  # noqa: E402
 from denoiser.snn.nets import LIFNet  # noqa: E402
-from denoiser.snn.stats import PJ_PER_MAC, PJ_PER_SYNOP, CostMeter, fan_out, macs_per_frame  # noqa: E402
+from denoiser.snn.stats import ENERGY_PJ, CostMeter, fan_out, macs_per_frame  # noqa: E402
 
 
 def close(a, b):
@@ -28,7 +28,7 @@ def main():
     # tcn: 1x1 in (10*5), one block (5*5*3 dilated + 5*5 mix), 1x1 out (5*4)
     tcn = TCN(10, 4, channels=5, kernel=3, dilations=(2,))
     checks["tcn MACs"] = macs_per_frame(tcn) == 10 * 5 + 5 * 5 * 3 + 5 * 5 + 5 * 4
-    checks["tcn cost"] = close(CostMeter(tcn).cost()["pj"], 170 * PJ_PER_MAC)
+    checks["tcn cost"] = close(CostMeter(tcn).cost()["pj"], 170 * ENERGY_PJ["mac"])
 
     # spiking: a spike of layer 1 reaches the 6 neurons of layer 2, one of layer 2 the 4 outputs;
     # with recurrence also the neurons of its own layer
@@ -59,8 +59,8 @@ def main():
         bias_adds = 4 + steps * 6
         checks[f"{steps} step(s): bias adds"] = cost["bias_adds"] == bias_adds
         # neuron updates at the MAC's energy, synops and bias adds at the synop's
-        checks[f"{steps} step(s): energy"] = close(cost["pj"], (10 * 8 + steps * 18) * PJ_PER_MAC
-                                                   + (synops + bias_adds) * PJ_PER_SYNOP)
+        checks[f"{steps} step(s): energy"] = close(cost["pj"], (10 * 8 + steps * 18) * ENERGY_PJ["mac"]
+                                                   + (synops + bias_adds) * ENERGY_PJ["synop"])
         # the rate the loss sees is the mean over all neurons of the last pass
         total = sum(net.stats["spikes"]) / (net.stats["frames"] * steps * 14)
         checks[f"{steps} step(s): spike_rate"] = close(net.spike_rate.item(), total)

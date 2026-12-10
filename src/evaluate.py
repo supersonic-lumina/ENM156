@@ -10,10 +10,9 @@ next to the baseline.
 
 With --model, the clean and noisy scores don't depend on the model, so they
 are cached per clip in runs/eval_cache.json and only computed once. It also
-prints the estimated cost of running the model live (denoiser/snn/stats.py):
-the network on its own (the number older logs show), the STFT and features
-around it, and the total; the pJ per operation
-are set in [energy].
+prints the estimated cost of running the model live (src/denoiser/snn/stats.py):
+the network on its own, the STFT and features around it, and the total; the pJ
+per operation are set in [energy].
 
 The scores are computed in worker processes (--workers, default: one per CPU
 core, at most MAX_WORKERS), so with --model they run while the model works on
