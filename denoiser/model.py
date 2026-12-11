@@ -9,12 +9,12 @@ from pathlib import Path
 import torch
 
 from .config import MODEL_SECTIONS, merge, resolve_path
-from .nets import MLP, TCN
+from .nets import MLP, TCN, BidirectionalTCN, _context_dilations
 from .filterbank import describe_filterbank
 from .snn.nets import LIFNet
 from .pipeline import check_stft, filterbank, hop, io_sizes, is_complex, n_freq, out_activation
 
-MODEL_TYPES = ("mlp", "tcn", "snn")
+MODEL_TYPES = ("mlp", "tcn", "snn", "bidirectional-tcn")
 
 
 def model_type(cfg):
@@ -28,26 +28,52 @@ def make_model(cfg):
     check_stft(cfg)
     n_in, n_out = io_sizes(cfg)
     act = out_activation(cfg)
-    if model_type(cfg) == "tcn":
+    kind = model_type(cfg)
+
+    if kind == "tcn":
         tcn = cfg["tcn"]
-        model = TCN(n_in, n_out, tcn["channels"], tcn["kernel"], tuple(tcn["dilations"]), act)
+        model = TCN(
+            n_in, n_out,
+            tcn["channels"],
+            tcn["kernel"],
+            tuple(tcn["dilations"]),
+            act,
+        )
         last = model.out
-    elif model_type(cfg) == "snn":
+
+    elif kind == "bidirectional-tcn":
+        b = cfg["bidirectional_tcn"]
+        model = BidirectionalTCN(
+            n_in,
+            n_out,
+            channels=b["channels"],
+            kernel=b["kernel"],
+            past_frames=b["past_frames"],
+            future_frames=b["future_frames"],
+            out_act=act,
+        )
+        last = model.out
+
+    elif kind == "snn":
         snn = cfg["snn"]
-        model = LIFNet(n_in, n_out, tuple(snn["hidden"]), snn["recurrent"], snn["decay"], snn["readout_decay"],
-                       snn["learn_decay"], snn["threshold"], snn["surrogate_slope"], snn["steps_per_frame"], act,
-                       snn["skip"], snn["norm"], snn["init_gain"], snn["spiking"])
+        model = LIFNet(
+            n_in, n_out, tuple(snn["hidden"]), snn["recurrent"],
+            snn["decay"], snn["readout_decay"], snn["learn_decay"],
+            snn["threshold"], snn["surrogate_slope"],
+            snn["steps_per_frame"], act, snn["skip"], snn["norm"],
+            snn["init_gain"], snn["spiking"],
+        )
         last = model
+
     else:
         model = MLP(n_in, n_out, tuple(cfg["model"]["hidden"]), act)
         last = model.net[-2]
+
     if is_complex(cfg):
-        # Start out close to a mask of 1 + 0j, i.e. passing the noisy audio
-        # through: a mask near 0 would give near-silent output, where the
-        # PESQ loss isn't finite
         with torch.no_grad():
             last.bias[:n_freq(cfg)] = 1
             last.bias[n_freq(cfg):] = 0
+
     return model
 
 
@@ -66,6 +92,19 @@ def describe_net(cfg):
                 f"{' (recurrent)' if snn['recurrent'] else ''}{', skip connections' if snn['skip'] else ''}"
                 f"{', normalised' if snn['norm'] else ''} -> {n_out}, "
                 f"{snn['steps_per_frame']} time step(s) per frame")
+    if model_type(cfg) == "bidirectional-tcn":
+        b = cfg["bidirectional_tcn"]
+        past_ms = b["past_frames"] * hop(cfg) / cfg["data"]["sample_rate"] * 1000
+        future_ms = b["future_frames"] * hop(cfg) / cfg["data"]["sample_rate"] * 1000
+
+        return (
+            f"bidirectional-tcn {n_in} -> {b['channels']} channels "
+            f"(kernel {b['kernel']}, dilations "
+            f"{_context_dilations(b['past_frames'] + b['future_frames'], b['kernel'])}) "
+            f"-> {n_out}, sees {b['past_frames']} past frames and "
+            f"{b['future_frames']} future frames "
+            f"({past_ms:.0f} ms past, {future_ms:.0f} ms lookahead)"
+        )
     return f"mlp {n_in} -> {' -> '.join(map(str, cfg['model']['hidden']))} -> {n_out}"
 
 

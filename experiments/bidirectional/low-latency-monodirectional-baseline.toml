@@ -1,0 +1,19 @@
+[model]
+type = "tcn"
+output = "complex_mask"
+
+[tcn]
+channels = 128
+kernel = 3
+dilations = [1, 2, 4]
+
+[stft]
+causal = true
+n_fft = 256
+hop = 128
+long_factor = 0
+
+[train]
+crop_frames = 100
+epochs = 20
+batch_size = 128

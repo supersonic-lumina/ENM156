@@ -61,6 +61,13 @@ init_gain = 1.0 # scales the starting weights of the layers fed by spikes; 1 lea
 spiking = true # false: smooth neurons instead of spikes; not a spiking network, only a control for what spikes cost in quality
 rate_weight = 0.0 # train_pesq.py: loss weight on the mean spikes per neuron per step, for fewer spikes; 0 = off
 
+[bidirectional_tcn]
+# TCN that can use future frames
+channels = 128
+kernel = 3 # frames per convolution
+past_frames = 5
+future_frames = 1
+
 [train]
 epochs = 10
 lr = 1e-3

@@ -1,0 +1,28 @@
+[model]
+type = "tcn"
+output = "complex_mask"
+compress = 0.3
+mag_weight = 0.7
+mag_input = true
+mask_bound = 1.0
+
+[tcn]
+channels = 128
+kernel = 3
+dilations = [1, 2]
+
+[stft]
+n_fft = 512
+hop = 128
+long_factor = 0
+causal = true
+
+[train]
+epochs = 15
+lr = 0.001
+batch_size = 128
+crop_frames = 100
+output_dir = "runs/bidirectional/short-context"
+save_checkpoints = 2
+seed = 42
+

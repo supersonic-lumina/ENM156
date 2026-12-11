@@ -23,6 +23,8 @@ class StreamingDenoiser:
         if not stft["causal"]:
             raise ValueError("live processing needs a model trained with stft.causal = true")
         self.model, self.cfg, self.device = model.eval(), cfg, device
+        self.past_frames = getattr(model, "past_frames", model.context - 1)
+        self.future_frames = getattr(model, "future_frames", 0)
         self.n_fft, self.hop, self.long_factor = stft["n_fft"], stft["hop"], stft["long_factor"]
         self.long_n_fft = self.n_fft * self.long_factor
         self.window = window(self.n_fft, device)
@@ -39,8 +41,8 @@ class StreamingDenoiser:
 
     @property
     def latency(self):
-        """Samples from an input sample arriving to it leaving process()."""
-        return self.n_fft
+        """Approximate algorithmic latency in samples, including lookahead."""
+        return self.n_fft + self.future_frames * self.hop
 
     @torch.no_grad()
     def process(self, chunk):
@@ -56,17 +58,53 @@ class StreamingDenoiser:
             long_spec = torch.fft.rfft(self.history[-self.long_n_fft:] * self.long_window)[:, None]
             long = pool_long_mag(long_spec, self.long_factor)  # (1, F)
         x = input_frames(spec, long, self.cfg)  # (1, n_in)
+
+        pred_x, pred_spec = x, spec
+
         if isinstance(self.model, SpikingModel):
-            if self.state is None:  # at rest, as model() starts a clip
+            if self.state is None:
                 self.state = self.model.init_state((1,), self.device)
             pred, self.state = self.model.step(x, self.state)
+
+        elif self.future_frames:
+            # Initially supply silent history, just like offline inference.
+            if self.frames is None:
+                self.frames = [
+                    (torch.zeros_like(x), torch.zeros_like(spec))
+                    for _ in range(self.past_frames)
+                ]
+
+            self.frames.append((x, spec))
+
+            window_size = (
+                self.past_frames + 1 + self.future_frames
+            )
+
+            # Wait until enough future frames have arrived.
+            if len(self.frames) < window_size:
+                return torch.zeros(self.hop, device=self.device)
+
+            window = torch.cat(
+                [item[0] for item in self.frames], dim=0
+            )
+
+            # The target is past_frames positions into the window.
+            pred_x, pred_spec = self.frames[self.past_frames]
+            pred = self.model.forward_valid(window)
+
+            # Advance the window by one frame.
+            self.frames.pop(0)
+
         else:
-            if self.frames is None:  # silent frames before the start, as model() pads a clip
-                self.frames = torch.zeros(self.model.context, x.shape[-1], device=self.device)
+            if self.frames is None:
+                self.frames = torch.zeros(
+                    self.model.context, x.shape[-1], device=self.device
+                )
+
             self.frames = torch.cat([self.frames[1:], x])
-            # Recomputes the whole context each hop: simple, and exactly like offline
             pred = self.model.forward_valid(self.frames)
-        out = output_spec(pred, x, spec, self.cfg)[:, 0]
+
+        out = output_spec(pred, pred_x, pred_spec, self.cfg)[:, 0]
         frame = torch.fft.irfft(out, n=self.n_fft) * self.window
 
         self.pending += frame

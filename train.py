@@ -28,15 +28,17 @@ def load_split(files, cfg, max_pairs, audio_device):
     return stack_waves(load_pairs(files, max_pairs, cfg["data"]["sample_rate"]), cfg, audio_device)
 
 
-def crop_batch(waves, clips, first, crop, history, cfg, device, clean_share=0):
-    """Input frames of the crops with `history` earlier frames in front,
-    (B, history + crop, n_in), and the target frames of the crops alone.
-    clean_share: see data.swap_in_clean."""
-    start = first - history
-    noisy, clean = gather_segments(waves, clips, start, history + crop, cfg, device)
+def crop_batch(waves, clips, first, crop, past, future, cfg, device,
+               clean_share=0):
+    """Input crops with past and future context; targets cover crop frames."""
+    start = first - past
+    total = past + crop + future
+
+    noisy, clean = gather_segments(waves, clips, start, total, cfg, device)
     noisy = swap_in_clean(noisy, clean, clean_share)
     x, y = segment_frames(noisy, clean, start, cfg)
-    return x, y[:, history:]
+
+    return x, y[:, past:past + crop]
 
 
 def evaluate_loss(model, waves, cfg, device):
@@ -44,7 +46,7 @@ def evaluate_loss(model, waves, cfg, device):
     total, zero = 0.0, torch.zeros(1, dtype=torch.long)
     with torch.no_grad():
         for i, n in enumerate(waves.frames.tolist()):
-            x, y = crop_batch(waves, torch.tensor([i]), zero, n, 0, cfg, device)
+            x, y = crop_batch(waves, torch.tensor([i]), zero, n, 0, 0, cfg, device)
             total += loss_fn(model(x), x, y, cfg).item() * n
     return total / int(waves.frames.sum())
 
@@ -78,9 +80,18 @@ def main():
     opt = torch.optim.Adam(model.parameters(), lr=tr["lr"])
 
     saver = CheckpointSaver(tr["save_checkpoints"], out_dir, higher_is_better=False, metric="val_loss")
-    crop, history = tr["crop_frames"], model.context - 1
+
+    crop = tr["crop_frames"]
+    past = getattr(model, "past_frames", model.context - 1)
+    future = getattr(model, "future_frames", 0)
+
     crops_per_batch = max(1, tr["batch_size"] // crop)
-    print(f"  crops of {crop} frames + {history} frames of history, {crops_per_batch} per batch")
+
+    print(
+        f"  crops of {crop} frames + {past} past frames "
+        f"+ {future} future frames, {crops_per_batch} per batch"
+    )
+
     steps_per_epoch = -(-int((train.frames // crop).sum()) // crops_per_batch)  # one per batch
     schedule, step = LrSchedule(tr, steps_per_epoch), 0
     for epoch in range(1, tr["epochs"] + 1):
@@ -88,12 +99,13 @@ def main():
         total_loss = 0.0
         for i in range(0, len(clips), crops_per_batch):
             c, f = clips[i:i + crops_per_batch], firsts[i:i + crops_per_batch]
-            x, y = crop_batch(train, c, f, crop, history, cfg, device, tr["clean_share"])
+            x, y = crop_batch(train, c, f, crop, past, future, cfg, device, tr["clean_share"])
             lr = schedule.set(opt, step)
             step += 1
             opt.zero_grad()
             # one output per crop frame; the history frames are only looked at
-            loss = loss_fn(model.forward_valid(x), x[:, history:], y, cfg)
+            target_x = x[:, past:past + crop]
+            loss = loss_fn(model.forward_valid(x), target_x, y, cfg)
             loss.backward()
             opt.step()
             total_loss += loss.item() * len(c)
