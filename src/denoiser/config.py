@@ -100,6 +100,7 @@ def blank_or_count(value: int | str) -> str | None:
 MODEL_TYPES = ("mlp", "tcn", "snn")
 OUTPUTS = ("magnitude", "mask", "complex_mask")
 LR_SCHEDULES = ("step", "wsd")
+OPTIMIZERS = ("adam", "adamw")
 CHECKPOINT_MODES = (0, 1, 2, 3)
 
 # Every setting there is, by [section] and key, and the values it may hold.
@@ -155,6 +156,8 @@ SETTINGS: dict[str, dict[str, Setting]] = {
     "train": {
         "epochs": Setting(int, minimum=1),
         "lr": Setting(float, check=positive),
+        "optimizer": Setting(str, choices=OPTIMIZERS),
+        "weight_decay": Setting(float, minimum=0),
         "lr_schedule": Setting(str, choices=LR_SCHEDULES),
         "warmup_steps": Setting(int, minimum=0),
         "lr_step": Setting(int, minimum=0),
@@ -217,6 +220,13 @@ SETTINGS: dict[str, dict[str, Setting]] = {
         "batch_size": Setting(int, minimum=1),
         "crop_seconds": Setting(float, check=positive),
         "crop_step": Setting(float, check=positive),
+    },
+    "energy": {  # pJ per operation, for evaluate.py's cost estimate (src/denoiser/snn/stats.py)
+        "mac": Setting(float, minimum=0),
+        "synop": Setting(float, minimum=0),
+        "neuron_update": Setting(float, minimum=0),
+        "fft_mac": Setting(float, minimum=0),
+        "memory_bit": Setting(float, minimum=0),
     },
 }
 
