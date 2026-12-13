@@ -21,7 +21,7 @@ from denoiser.config import (UNCHECKED, add_config_args, describe_device, get_de
                              log_output, print_config, resolve_path, save_run_config)
 from denoiser.data import (epoch_crops, gather_segments, load_pairs, release_freed_memory,
                            sample_ladder, split_files, stack_waves, swap_in_clean)
-from denoiser.model import CheckpointSaver, LrSchedule, describe_model, initial_model
+from denoiser.model import CheckpointSaver, LrSchedule, describe_model, initial_model, make_optimizer
 from denoiser.pipeline import loss_fn, save_samples, segment_frames
 
 
@@ -85,7 +85,7 @@ def main():
           f"val: {len(val.frames)} clips, {int(val.frames.sum())} frames")
 
     print(f"  {sum(p.numel() for p in model.parameters()) / 1e6:.2f} M parameters")
-    opt = torch.optim.Adam(model.parameters(), lr=tr["lr"])
+    opt = make_optimizer(model, tr)
 
     saver = CheckpointSaver(tr["save_checkpoints"], out_dir, higher_is_better=False, metric="val_loss")
     crop, history = tr["crop_frames"], model.context - 1

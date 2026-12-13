@@ -36,7 +36,9 @@ python3 --version
  
 Ubuntu 24.04 ships Python 3.12, which is fine. Ubuntu 22.04 ships 3.10, which is too old: use a
 newer Ubuntu release, or install a newer Python (for example with
-[`uv`](https://docs.astral.sh/uv/) or the deadsnakes PPA).
+[`uv`](https://docs.astral.sh/uv/) or the deadsnakes PPA). Then create the environment in step 3
+with that Python, for example `python3.12 -m venv .venv`. From deadsnakes, also install
+`python3.12-venv` and `python3.12-dev`.
  
 ## 2. Get the code
  
@@ -75,21 +77,44 @@ git config --global user.email "you@example.com"
  
 ## 3. Create the environment and install dependencies
  
-From the repository folder:
+From the repository folder, create the environment:
  
 ```bash
 python3 -m venv .venv
+```
+ 
+You don't need to "activate" it: the commands in this project call `.venv/bin/python` directly.
+ 
+**GPU:** pip's default PyTorch build needs an NVIDIA card with compute capability 7.5 or higher
+(GTX 16xx, RTX 20xx and later) and driver 580 or newer. To see yours:
+ 
+```bash
+nvidia-smi --query-gpu=name,compute_cap,driver_version --format=csv
+```
+ 
+Update the driver if it's below 580. On a card below 7.5, the default build installs without
+errors but can't use the GPU. For such a card, or without a GPU, install torch before the
+dependencies:
+ 
+- Compute capability 5.0 to 7.0, such as the GTX 900 and 1000 series: the CUDA 12.6 build
+  ```bash
+  .venv/bin/pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu126
+  ```
+- No GPU, or compute capability below 5.0: the CPU build, which is much smaller
+  ```bash
+  .venv/bin/pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+  ```
+ 
+Other builds, such as ROCm for AMD GPUs, are listed on
+[pytorch.org](https://pytorch.org/get-started/locally/).
+ 
+Then install the dependencies. pip keeps the torch you already installed:
+ 
+```bash
 .venv/bin/pip install -r requirements.txt
 ```
  
-This downloads several GB (PyTorch with CUDA support is large), so the first install takes a
-while. You don't need to "activate" the environment: the commands in this project call
-`.venv/bin/python` directly.
- 
-**GPU:** pip's default PyTorch build for Linux already includes CUDA support. You only need a
-working NVIDIA driver. If you need a specific CUDA version, install `torch` and `torchaudio`
-from [pytorch.org](https://pytorch.org/get-started/locally/) first, then run the `pip install`
-command above.
+With a CUDA build of PyTorch this downloads several GB, so the first install takes a while.
  
 ## 4. Get the dataset
  
@@ -126,14 +151,15 @@ for t in tests/test_*.py; do echo "== $t"; .venv/bin/python "$t" || break; done
  
 Each script exits with an error if its check fails, and the loop stops at the first failure.
  
-Check whether PyTorch sees your GPU (optional):
+Check that PyTorch can run on your GPU (optional):
  
 ```bash
-.venv/bin/python -c "import torch; print(torch.cuda.is_available())"
+.venv/bin/python -c "import torch; print(torch.ones(1, device='cuda') + 1)"
 ```
  
-`True` means training will use the GPU. `False` means it will fall back to the CPU, which works
-but is much slower.
+It should print `tensor([2.], device='cuda:0')`. If the check fails, see
+[Troubleshooting](#troubleshooting). Without a GPU, training runs on the CPU, which works but is
+much slower.
  
 ## Troubleshooting
  
@@ -142,7 +168,9 @@ but is much slower.
 | `pip` fails while building `pesq` | Install the build tools: `sudo apt install build-essential python3-dev` |
 | `SyntaxError` or `No module named tomllib` | Your Python is older than 3.11. See step 1. |
 | `OSError: sndfile library not found` | `sudo apt install libsndfile1` |
-| `torch.cuda.is_available()` prints `False` | Check the NVIDIA driver with `nvidia-smi`. On WSL, see the [Windows guide](setup-windows.md#5-gpu-support-optional). |
+| `Found no NVIDIA driver` or `No CUDA GPUs are available` | Check the NVIDIA driver with `nvidia-smi`. On WSL, see the [Windows guide](setup-windows.md#5-gpu-support-optional). |
+| `The NVIDIA driver on your system is too old` | Update the NVIDIA driver to 580 or newer. On WSL, update the Windows driver. |
+| `... is not compatible with the current PyTorch installation` or `no kernel image is available for execution on the device` | The PyTorch build doesn't support your GPU. Delete the environment with `rm -rf .venv` and do [step 3](#3-create-the-environment-and-install-dependencies) again with the build for your card. |
 | Out of memory while loading data or training | In `config.local.toml`, lower `train.max_train` or `train.batch_size`, or set `data.audio_device = "cpu"` |
 | `No train-*.parquet files in ...` | `data.voicebank_dir` points at the wrong folder. See steps 4 and 5. |
 | `Hash Sum mismatch` during `apt install` or `apt update` | The download is being corrupted on the way, which is common on WSL. Switch to HTTPS with the command below the table, then run `sudo apt clean`, `sudo apt update`, and install again. |
