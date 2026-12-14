@@ -90,17 +90,38 @@ Each PR is squash-merged into one commit on `main`. Its title is the **PR title*
 
 ## Pull requests
 
-PR titles use [Conventional Commits](https://www.conventionalcommits.org/):
+PR titles use [Conventional Commits](https://www.conventionalcommits.org/) and end with the issue the PR closes:
 
 ```
-<type>(optional scope): <short summary in imperative mood>
+<type>(<scope>): <short summary in imperative mood> (#<issue>)
 ```
 
-- Fill in the PR template completely, especially `Closes #<issue>` (TODO: does not exist yet).
+The type is one of the [branch types](#branch-types), and the scope is the part of the project the PR changes. For example: `feat(train): add optional gradient clipping (#16)`.
+
+- Fill in the [PR template](.github/pull_request_template.md). `Closes #<issue>` links the issue, and Changes and How it was checked are required. The hint under each heading says what goes there.
 - Keep PRs small and focused for a meaningful review process. Aim for under about 400 changed lines. Split large work into smaller PRs.
 - Open as **Draft** while work is in progress.
 - Preferrably update tests and documentation with your code, not afterwards.
 - Don't mix refactoring or formatting changes with functional changes.
+
+### PR check
+
+An automatic check ([check-prs.yml](.github/workflows/check-prs.yml)) runs when a PR is opened, reopened or marked ready, and when its title, description, base branch or commits change. A PR into main can't be merged until it passes. Drafts and PRs with merge conflicts aren't checked.
+
+The check blocks a PR that:
+
+- is into main and closes no issue
+- closes an issue that's already closed, is labeled `wontfix`, `duplicate` or `invalid`, has open sub-issues the PR doesn't close too, has no type, or fails the [issue check](#issues)
+- has a title that doesn't follow the format above
+- is missing a required section of the template, or has one with fewer than 20 characters
+- waits for a PR or issue that isn't finished. A PR waits for:
+  - the PR whose branch it's into
+  - the PRs and issues listed under Depends on
+  - the issues listed as Blocked by under Relationships in the sidebar of an issue it closes
+
+A PR is finished once it's merged. An issue is finished once it's closed, unless it was closed as not planned or as a duplicate.
+
+A blocked PR gets a comment that lists what blocks it and how to fix each. The check updates the comment each time it runs, and deletes it once nothing blocks the PR. Other changes, like editing an issue the PR closes, linking one under Development or merging a PR it waits for, don't start the check, so re-run it from the PR's Checks tab. If you can't, turn the PR into a draft and back.
 
 ### Definition of done
 
@@ -108,7 +129,7 @@ Checklist for when a PR can be merged:
 - [ ] At least 1 approving review
 - [ ] All review feedback implemented
 - [ ] All comments are reasonably responded to and/or resolved
-- [ ] The PR is linked to an issue which it resolves
+- [ ] The [PR check](#pr-check) passes
 
 Only **Squash and merge** is allowed to keep commit history clean. The branch is deleted automatically.
 
@@ -143,7 +164,15 @@ General conventions:
 
 ## Testing
 
-TODO
+The tests are plain Python scripts in `tests/`, one per area, without a test framework. Each prints `ok` or `FAIL` for every check and exits non-zero if one failed. They need neither the dataset nor a GPU: they use made-up audio (`tests/fake_audio.py`) and small models. The [README](README.md#tests) lists them and shows how to run one or all.
+
+The `tests` workflow ([tests.yml](.github/workflows/tests.yml)) runs on every PR: it checks that every file compiles and then runs every `tests/test_*.py`, on Python 3.11 with CPU PyTorch. Run the tests yourself before asking for review.
+
+When you add tests:
+- **A new test file** is named `tests/test_<area>.py`, so the workflow finds it. Start it with a docstring saying what it checks, like the others, and add it to the list in the README.
+- **A new script** gets a test too. If it needs the dataset, add a run to `tests/test_scripts.py`, which runs the scripts on a tiny fake dataset. If it doesn't, give it a test file of its own, like `tests/test_plot_runs.py`.
+- **A new setting** needs no test of its own for its allowed values: `tests/test_config.py` compares `SETTINGS` and `config.toml`.
+- Keep them independent of the machine, like the existing ones: no dataset, no downloads, output only in a temporary folder.
 
 ## Reporting bugs and security issues
 

@@ -203,12 +203,13 @@ follows the newest spikes more closely.
 
 ## Counting the cost
 
-`evaluate.py` prints a cost line for every model, computed by
-`src/denoiser/snn/stats.py`. Nothing is measured on hardware; everything is counted
-from the layer sizes and, for an SNN, from the spikes it actually sent on the
-test clips.
+`evaluate.py` prints three cost lines for every model, computed by
+`src/denoiser/snn/stats.py`: the network, the STFT and features around it, and
+the total. Nothing is measured on hardware; everything is counted from the
+settings and layer sizes and, for an SNN, from the spikes it actually sent on
+the test clips.
 
-### MACs and synops
+### Operations
 
 - A ***MAC*** (multiply-accumulate) is a weight times a value, added to a sum.
   A conventional layer does one MAC per weight per frame. For the MLP and TCN,
@@ -217,21 +218,37 @@ test clips.
 - A ***synop*** (synaptic operation) is a spike arriving at a weight. Because the
   spike is 1, the weight is just added: no multiplication. Synops only happen
   when a neuron spikes, which is where the energy savings come from.
+- A ***neuron update*** is one step of a spiking neuron's state: its leak (a
+  multiplication) and the incoming current added.
 
 For the SNN, per frame:
 
 - **MACs** = the first layer's input weights (the input is a real-valued frame,
   so those are real multiplications, done once per frame, pruned weights left
-  out) + one multiplication per neuron per time step for its leak.
+  out).
+- **Neuron updates** = every neuron of the spiking layers and of the readout,
+  once per time step.
 - **Synops** = for each spiking layer, its spikes × the number of weights one
   spike reaches (the size of the next layer, plus its own layer's size if
   `recurrent`), + with `skip`, one addition per neuron per time step for the
   current passed on.
+- **Bias adds** = the layers fed by spikes add their bias to every neuron every
+  time step, spike or not, as on neuromorphic chips; the readout adds its
+  output bias once per frame. The first layer's bias starts its sum of MACs, so
+  it costs nothing extra, like the biases of a conventional network. Batch
+  normalisation folds into the bias when deployed.
 
-Since the first layer is the only one that multiplies, most of the estimated
-energy usually goes there. That is what `prune.py` attacks: it removes the least
-important input weights of a trained SNN (`LIFNet.input_mask`) so it can be
-fine-tuned without them.
+Since the first layer is the only one that multiplies by weights, a large part
+of the estimated energy usually goes there. That is what `prune.py` attacks: it
+removes the least important input weights of a trained SNN
+(`LIFNet.input_mask`) so it can be fine-tuned without them.
+
+The **STFT & features** line counts what runs around every network: the window
+and real FFT of each frame (also of the long window), the model's input
+features, applying its output to the noisy spectrum, and the inverse FFT with
+overlap-add. A real FFT of N points counts as N·log2(N) multiply-adds. With a
+learned filterbank (`model.filterbank`), its encoder and decoder are counted
+instead, and a frame is one filterbank stride rather than `stft.hop`.
 
 ### Spike rate
 
@@ -243,10 +260,11 @@ for fewer spikes, which lowers the cost but can lower the quality.
 
 ### The energy estimate
 
-The operation counts are turned into energy with fixed costs per operation:
-4.6 pJ per MAC and 0.9 pJ per synop, the usual estimates for a 45 nm chip with
-32-bit floats (Horowitz 2014). Multiplied by the frame rate it becomes power,
-printed in µW.
+The operation counts are turned into energy with a cost per operation type, set
+in `[energy]` in config.toml. The defaults are the usual estimates for a 45 nm
+chip with 32-bit floats (Horowitz 2014): 4.6 pJ per MAC, per neuron update and
+per FFT multiply-add, and 0.9 pJ per synop and per bias add. Multiplied by the
+frame rate it becomes power, printed in µW.
 
 What it **does** mean: a fair, simple way to compare networks with each other,
 for example an SNN against an MLP, or two SNNs with different `rate_weight`.
@@ -255,10 +273,12 @@ What it **does not** mean:
 
 - It is not a measurement of any real chip, and real neuromorphic hardware has
   different costs per operation.
-- It leaves out moving data in and out of memory, which on real hardware often
-  costs more than the arithmetic itself.
-- It leaves out the STFT, the inverse STFT, normalisation, activations and other
-  small parts around the network.
+- It leaves out moving data in and out of memory unless you set
+  `energy.memory_bit` (0 by default), and on real hardware that often costs
+  more than the arithmetic itself.
+- Activations and normalisation of a conventional network are left out, and
+  the elementary operations around the network (a square root, a logarithm)
+  count as one each, which flatters them.
 
 ## Common problems
 
