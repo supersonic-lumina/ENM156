@@ -55,6 +55,22 @@ def random_crops(pairs: list[Pair], length: int, device: torch.device) -> tuple[
     return to_tensor(noisy_crops), to_tensor(clean_crops)
 
 
+ARCH_ARGS = ("hidden", "no_freq_path", "no_time_path", "no_mag_branch", "no_comp_branch")
+
+
+def take_arch(args: argparse.Namespace, path: Path) -> None:
+    """Sets the network's shape in `args` from the checkpoint at `path`, so --test-only and --resume
+    don't need the training run's flags repeated."""
+    if not path.is_file():
+        raise SystemExit(f"no checkpoint at {path}")
+    saved = torch.load(path, map_location="cpu", weights_only=True)["args"]
+    changed = [f"{key}={saved[key]}" for key in ARCH_ARGS if saved[key] != getattr(args, key)]
+    if changed:
+        print(f"the network's shape from {path.name}: {', '.join(changed)}", flush=True)
+    for key in ARCH_ARGS:
+        setattr(args, key, saved[key])
+
+
 def build(args: argparse.Namespace) -> GSUDBNet:
     return GSUDBNet(hidden=args.hidden, freq_path=not args.no_freq_path, time_path=not args.no_time_path,
                     mag_branch=not args.no_mag_branch, comp_branch=not args.no_comp_branch)
@@ -118,6 +134,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--max-val", type=int, default=300, help="validation clips to load, 0 = all")
     ap.add_argument("--test-every", type=int, default=1, help="test on each Nth clip (1 = all)")
     ap.add_argument("--test-only", action="store_true", help="only test best.pt in --out")
+    ap.add_argument("--scores", default="", help="folder for test.txt and test.json (default: --out)")
     ap.add_argument("--resume", action="store_true",
                     help="go on from last.pt in --out: weights, optimizer and lr schedule")
     ap.add_argument("--compile", action="store_true",
@@ -137,6 +154,10 @@ def main() -> None:
     out = resolve_path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     device = get_device(cfg)
+    scores = resolve_path(args.scores) if args.scores else out
+    scores.mkdir(parents=True, exist_ok=True)
+    if args.test_only or args.resume:
+        take_arch(args, out / ("best.pt" if args.test_only else "last.pt"))
     model = build(args).to(device)
     if args.compile:
         model.compile_steps()
@@ -144,7 +165,7 @@ def main() -> None:
     print(f"GSU-DBNet: {n_params} parameters on {describe_device(device)}", flush=True)
     if args.test_only:
         load_weights(model, out / "best.pt", device)
-        test(model, cfg, device, out, args.test_every)
+        test(model, cfg, device, scores, args.test_every)
         return
 
     train_cfg = {**cfg, "data": {**cfg["data"], "train_dir": ""}}  # VoiceBank-DEMAND's own training set
@@ -198,14 +219,15 @@ def main() -> None:
             print(line, flush=True)
             log.write(line + "\n")
             log.flush()
-            state = {"state_dict": model.state_dict(), "args": vars(args), "epoch": epoch, "val_loss": loss_val}
+            state = {"state_dict": model.state_dict(), "args": vars(args), "val_dir": cfg["data"]["val_dir"],
+                     "epoch": epoch, "val_loss": loss_val}
             torch.save({**state, "optimizer": opt.state_dict(), "scheduler": plateau.state_dict()}, out / "last.pt")
             if loss_val < best:
                 best = loss_val
                 torch.save(state, out / "best.pt")
 
     load_weights(model, out / "best.pt", device)
-    test(model, cfg, device, out, args.test_every)
+    test(model, cfg, device, scores, args.test_every)
 
 
 if __name__ == "__main__":

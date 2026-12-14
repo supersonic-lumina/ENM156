@@ -222,6 +222,10 @@ def main() -> None:
             (gsu / "test.txt").unlink()
             if run("train_gsu_dbnet.py --test-only", [*small, "--test-only"], tmp):
                 check((gsu / "test.txt").is_file(), "--test-only writes the test scores again")
+            default_shape = [arg for arg in small if arg not in ("--hidden", "8")]
+            if run("train_gsu_dbnet.py --test-only, shape from the checkpoint",
+                   [*default_shape, "--test-only", "--scores", str(runs / "rescored")], tmp):
+                check((runs / "rescored" / "test.txt").is_file(), "--scores writes the test scores to another folder")
 
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)

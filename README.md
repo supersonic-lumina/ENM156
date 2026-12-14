@@ -156,9 +156,12 @@ So far that is GSU-DBNet, a spiking network with gated spiking units; what its p
 and what was assumed instead, is listed at the top of `src/baselines/gsu_dbnet.py`.
 
 ```bash
-.venv/bin/python src/train_gsu_dbnet.py --out runs/gsu_dbnet               # the paper's recipe, then the test
+# the paper's recipe, then the test; the epoch is picked on data.val_dir (make_mixtures vctk_demand, docs/datasets.md)
+.venv/bin/python src/train_gsu_dbnet.py --out runs/gsu_dbnet --set data.val_dir=data/VCTK-DEMAND-16k-8s
 .venv/bin/python src/train_gsu_dbnet.py --out runs/gsu_dbnet --test-only   # test best.pt again
 ```
+
+`--test-only` and `--resume` take the network's shape (`--hidden`, the `--no-*` ablations) from the checkpoint.
 
 Our run of that recipe (best epoch 77 of 150, about 5 minutes per epoch on an RX 7900 XTX with
 `--compile`), on the 824 clips of the VoiceBank-DEMAND test set. The epoch was picked on the
@@ -176,8 +179,10 @@ The weights of that run are in `experiments/gsu_dbnet/best.pt`, with the scores 
 To score them again without training:
 
 ```bash
-.venv/bin/python src/train_gsu_dbnet.py --out experiments/gsu_dbnet --test-only
+.venv/bin/python src/train_gsu_dbnet.py --out experiments/gsu_dbnet --test-only --scores runs/gsu_dbnet_rescored
 ```
+
+`--scores` keeps the committed `test.txt` as it is.
 
 ### Plotting
 
