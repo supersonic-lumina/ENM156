@@ -140,14 +140,20 @@ seed = 0 # picks the validation speakers and draws every mixture (and the voiceb
 
 [pesq]
 # train_pesq.py: loss = pesq_weight * PESQ loss + mse_weight * MSE / mse_scale + stoi_weight * (1 - STOI) / stoi_scale
+#                       - si_sdr_weight * SI-SDR / si_sdr_scale
 # The scales are typical values of each term, so a weight of 1 makes that term count about as much
 # as the PESQ loss (~1). MSE is train.py's frame loss and keeps the spectrum close to the clean one;
 # STOI keeps speech intelligible. PESQ alone tends to remove noise at the cost of a thin, tinny sound.
+# SI-SDR (dB, higher is better) is on the waveform itself, so it also keeps the phase close to the clean one.
 pesq_weight = 1 # 0 = off (still estimated for the log); with mse_weight = 1, stoi_weight = 0: MSE-only training
 mse_weight = 1 # 0 = off; any other value scales the term, e.g. 0.25 = a quarter of the PESQ loss
 mse_scale = 0.003
 stoi_weight = 1 # 0 = off; the same as mse_weight
 stoi_scale = 0.06
+si_sdr_weight = 0 # 0 = off; the same as mse_weight
+si_sdr_scale = 20 # dB
+si_sdr_max = 30 # dB: the SI-SDR term of a crop tops out here. Without a limit, a crop that is copied almost
+                # exactly (a clean one of train.clean_share) scores up to 120 dB and outweighs the rest of its batch
 init_from = "" # train_pesq.py: the model.pt to fine-tune (separate from train.init_from); "" = start fresh
 batch_size = 8 # clips per batch
 crop_seconds = 2.0 # length of each training piece, from a random start; shorter clips are left out (2 s keeps ~87% of them)

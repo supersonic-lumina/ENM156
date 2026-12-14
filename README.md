@@ -74,6 +74,7 @@ All commands are run from the repository root. `.venv/bin/python` is the Python 
 .venv/bin/python src/train_pesq.py                              # settings from config.toml
 .venv/bin/python src/train_pesq.py --set pesq.pesq_weight=0 --set pesq.stoi_weight=0 --set train.output_dir=runs/mse   # MSE only, like train.py
 .venv/bin/python src/train_pesq.py --set stft.long_factor=0 --set train.output_dir=runs/short_only
+.venv/bin/python src/train_pesq.py --set pesq.si_sdr_weight=1 --set train.output_dir=runs/si_sdr   # SI-SDR in the loss too
 .venv/bin/python src/train_pesq.py --set model.type=tcn --set model.output=mask --set train.output_dir=runs/tcn
 .venv/bin/python src/train_pesq.py --set pesq.init_from=runs/default/model.pt --set train.lr=1e-4 --set train.output_dir=runs/default_pesq
 .venv/bin/python src/train_pesq.py --set model.type=snn --set pesq.init_from= --set train.output_dir=runs/snn   # spiking network
@@ -161,6 +162,7 @@ Or one at a time:
 .venv/bin/python tests/test_config.py         # --config / --set order, a run's config.toml, refusing bad settings
 .venv/bin/python tests/test_metrics.py        # PESQ / STOI and the PESQ loss on made-up speech
 .venv/bin/python tests/test_pesq_weight.py    # pesq.pesq_weight scales the PESQ term, 0 trains without it
+.venv/bin/python tests/test_si_sdr_training.py   # SI-SDR as a loss term and as a validation score in train_pesq.py
 .venv/bin/python tests/test_scripts.py        # every script end to end on a tiny fake dataset (~1 min)
 ```
 
