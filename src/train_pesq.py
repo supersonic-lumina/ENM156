@@ -63,8 +63,10 @@ def si_sdr(clean: torch.Tensor, est: torch.Tensor, max_db: float = 120.0) -> tor
     target = (e * c).sum(-1, keepdim=True) / c.pow(2).sum(-1, keepdim=True) * c
     target_energy = target.pow(2).sum(-1)
     error_energy = (e - target).pow(2).sum(-1)
-    ratio = target_energy / (error_energy + 10 ** (-max_db / 10) * target_energy)
-    ratio = torch.where(target_energy == 0, torch.zeros_like(ratio), ratio)  # a silent estimate: 0, not 0 / 0
+    energy = error_energy + 10 ** (-max_db / 10) * target_energy
+    # a silent estimate: 0 / 1, not 0 / 0, which would also make the gradient nan
+    energy = torch.where(target_energy == 0, torch.ones_like(energy), energy)
+    ratio = target_energy / energy
     return 10 * torch.log10(ratio.clamp_min(1e-12))
 
 

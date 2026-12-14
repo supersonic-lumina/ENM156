@@ -72,6 +72,9 @@ def main() -> None:
     check(abs(limited[0] - free[0]) < 0.01 and limited[2] < free[2] - 2,
           "max_db leaves a low score alone and holds a high one back")
     check(si_sdr(clean, torch.zeros_like(clean))[0].item() == -120, "a silent estimate scores -120 dB, not -inf")
+    silent_est = torch.zeros_like(clean, requires_grad=True)
+    si_sdr(clean, silent_est).sum().backward()
+    check(bool(torch.isfinite(silent_est.grad).all()), "a silent estimate gives a finite gradient, not nan")
     check(math.isnan(si_sdr(torch.zeros(1, 100), noisy[:1, :100]).item()), "a silent reference has no score (nan)")
     est = noisy.clone().requires_grad_()
     si_sdr(clean, est).sum().backward()
