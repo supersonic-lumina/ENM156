@@ -5,8 +5,8 @@ scale. For comparing outputs only, never as a training loss: a network would lea
 
 Model: sig_bak_ovr.onnx from github.com/microsoft/DNS-Challenge (DNSMOS/DNSMOS, CC BY 4.0), at data.dnsmos_model
 (see docs/datasets.md). Scoring as their dnsmos_local.py: 16 kHz, clips shorter than 9.01 s repeated to that
-length, 9.01 s windows every second, the raw scores mapped by their (non-personalised) polynomials, the mean over
-the windows.
+length, 9.01 s windows every second (each end rounded down as they do, so windows starting at 7-23 s are a sample
+short and skipped), the raw scores mapped by their (non-personalised) polynomials, the mean over the windows.
 
   PYTHONPATH=src .venv/bin/python -m denoiser.dnsmos runs/x/model.pt [--split test] [--num-clips N]
       the clean, noisy and denoised clips
@@ -61,7 +61,8 @@ class DNSMOS:
         while len(audio) < n:
             audio = np.append(audio, audio)
         hops = int(np.floor(len(audio) / SAMPLE_RATE) - INPUT_LENGTH) + 1
-        windows = [audio[i * SAMPLE_RATE: i * SAMPLE_RATE + n] for i in range(hops)]
+        # each end as dnsmos_local.py computes it (see the docstring)
+        windows = [audio[i * SAMPLE_RATE: int((i + INPUT_LENGTH) * SAMPLE_RATE)] for i in range(hops)]
         windows = [w for w in windows if len(w) == n]
         raw = np.array([self.raw_scores(w) for w in windows])  # (windows, 3): SIG, BAK, OVRL before the mapping
         return {k: float(np.mean(POLY[k](raw[:, j]))) for j, k in enumerate(KEYS)}

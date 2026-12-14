@@ -198,7 +198,8 @@ The unpacked data is clean speech and noise, not pairs. `synthesize` mixes
 them into train and val parquet files, as the N-DNS Challenge does: 30 s
 clips of random clean files, noise at −5 to 20 dB SNR, the mixture at −35 to
 −15 dBFS. About 1 % of the clean and noise files (chosen by a hash of their
-path) are kept for validation only. See `PYTHONPATH=src .venv/bin/python -m denoiser.dns4 --help` for
+path) are kept for validation only. VoiceBank-DEMAND's test speakers (p232,
+p257) are left out, since DNS-4's VCTK part has the same recordings. See `PYTHONPATH=src .venv/bin/python -m denoiser.dns4 --help` for
 the details and settings.
 
 ```bash

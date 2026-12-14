@@ -110,6 +110,13 @@ def make_sources(root: Path) -> None:
                 wav = 0.3 * np.sin(2 * np.pi * rng.uniform(150, 300) * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t))
             sf.write(base / name, wav.astype(np.float32), SR, subtype="PCM_16")
     sf.write(clean_dir / "read_speech" / "silent.wav", np.zeros(SR, np.float32), SR, subtype="PCM_16")
+    t = np.arange(SR) / SR
+    for speaker in ("p232", "p257"):  # VoiceBank-DEMAND's test speakers, in both splits
+        (clean_dir / "vctk_wav48_silence_trimmed" / speaker).mkdir(parents=True)
+        for i in range(8):
+            wav = 0.3 * np.sin(2 * np.pi * 200 * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t))
+            sf.write(clean_dir / "vctk_wav48_silence_trimmed" / speaker / f"{speaker}_{i:03d}_mic1.wav",
+                     wav.astype(np.float32), SR, subtype="PCM_16")
 
 
 def synth(out: Path, root: Path, seed: int = 0, seconds: float = 3.0) -> int:
@@ -148,6 +155,11 @@ def test_synthesize(tmp: Path) -> None:
     check(all(dns4.is_val(f) for f in used_val) and not any(dns4.is_val(f) for f in used_train),
           "validation speech only from validation files, training speech never from them")
     check(not any("silent" in f for f in used_val + used_train), "the silent clean file is never used")
+    check(not any(dns4.is_voicebank_test(f) for f in used_val + used_train),
+          "VoiceBank-DEMAND's test speakers (p232, p257) are never used")
+    check(dns4.is_voicebank_test("vctk_wav48_silence_trimmed/p257/p257_001_mic2.wav")
+          and not dns4.is_voicebank_test("vctk_wav48_silence_trimmed/p226/p226_001_mic1.wav")
+          and not dns4.is_voicebank_test("read_speech/book_p232.wav"), "only p232 and p257 files are left out")
 
     before = {p.name: p.stat().st_mtime_ns for p in out.glob("*.parquet")}
     check(synth(out, root) == 0 and before == {p.name: p.stat().st_mtime_ns for p in out.glob("*.parquet")},

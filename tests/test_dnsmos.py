@@ -1,7 +1,8 @@
 """
 Checks src/denoiser/dnsmos.py's windowing and score mapping against what DNS-Challenge's dnsmos_local.py does, with a
 stand-in for the ONNX model (the real one isn't in the repository): a clip shorter than 9.01 s is repeated to that
-length by doubling it, every clip is cut into 9.01 s windows every second, and each score is the mean of the
+length by doubling it, every clip is cut into 9.01 s windows every second (dropping the ones their rounding makes a
+sample short), and each score is the mean of the
 mapped raw scores. Also checks that model_path reads the model's place from data.dnsmos_model.
 
   .venv/bin/python tests/test_dnsmos.py
@@ -61,10 +62,11 @@ def main() -> None:
     ramp = np.repeat(np.arange(20, dtype=np.float32), SAMPLE_RATE) / 100  # each second's own value
     scores = dnsmos(ramp)
     starts = [w[0] * 100 for w in session.windows]
-    check(len(session.windows) == 11 and starts == list(range(11)),
-          f"a 20 s clip gives windows starting every second, 0..10 s (got {len(session.windows)})")
+    check(len(session.windows) == 7 and starts == list(range(7)),
+          f"a 20 s clip gives windows starting at 0..6 s; 7..10 s end a sample short, as in dnsmos_local.py "
+          f"(got {len(session.windows)})")
     check(all(len(w) == WINDOW for w in session.windows), "every window is 9.01 s")
-    expected = np.mean([POLY["SIG"](1 + s / 100) for s in range(11)])
+    expected = np.mean([POLY["SIG"](1 + s / 100) for s in range(7)])
     check(abs(scores["SIG"] - expected) < 1e-5, "each score is the mean over the windows")
 
     check(model_path({"data": {"dnsmos_model": "a.onnx"}}) == "a.onnx", "model_path reads data.dnsmos_model")

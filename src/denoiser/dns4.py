@@ -29,7 +29,8 @@ drawn uniformly from --snr (over the speech frames, as in make_mixtures.py), the
 reference together to a level drawn uniformly from --level (dBFS RMS of the mixture), turned down further if the
 mixture would clip. About 1 % of the clean and of the noise files (chosen by a hash of their path) are kept for
 validation, so validation speech and noise never occur in training; speakers can still overlap, since the file
-names don't name speakers in every language. Testing stays on VoiceBank-DEMAND (data.test_dir).
+names don't name speakers in every language. Testing stays on VoiceBank-DEMAND (data.test_dir), so its test speakers
+(p232, p257), whose recordings are also in DNS-4's VCTK part, are left out.
 
 Needs Linux, macOS or WSL (process groups and file locks).
 """
@@ -339,6 +340,13 @@ def is_val(path: str) -> bool:
     return zlib.crc32(path.encode()) % 100 < VAL_PERCENT
 
 
+def is_voicebank_test(path: str) -> bool:
+    """Whether a clean file is from a VoiceBank-DEMAND test speaker: DNS-4's VCTK part holds their recordings."""
+    from .make_mixtures import VOICEBANK_TEST_SPEAKERS
+
+    return any(part.split("_")[0] in VOICEBANK_TEST_SPEAKERS for part in Path(path).parts)
+
+
 def wav_files(folder: Path) -> list[str]:
     """Every .wav under `folder`, as sorted paths relative to it."""
     return sorted(str(p.relative_to(folder)) for p in folder.rglob("*.wav"))
@@ -477,6 +485,9 @@ def synthesize(out: Path, root: Path, hours: float, val_hours: float, seconds: f
 
     print(f"listing the files in {root} (a few minutes on an HDD) ...", flush=True)
     clean, noise = wav_files(root / CLEAN_DIR), wav_files(root / NOISE_DIR)
+    held_out = sum(map(is_voicebank_test, clean))
+    clean = [f for f in clean if not is_voicebank_test(f)]
+    log(f"left out {held_out} clean files of the VoiceBank-DEMAND test speakers")
     sources = {split: ([f for f in clean if is_val(f) == (split == "val")],
                        [f for f in noise if is_val(f) == (split == "val")]) for split in shards}
     for split, split_shards in shards.items():
