@@ -400,7 +400,7 @@ def load_config(overrides: Sequence[str] = ()) -> dict[str, Any]:
         raise SystemExit(f"Problems with the settings that {UNCHECKED} doesn't let through:\n  "
                          + "\n  ".join(stopping))
     if stopping:
-        can_try = any(problem.unknown for problem in problems)
+        can_try = all(problem.unknown for problem in problems)  # the flag would let every problem through
         hint = f"\n(to try settings that aren't in SETTINGS yet, run with {UNCHECKED})" if can_try else ""
         raise SystemExit("Problems with the settings:\n  " + "\n  ".join(stopping) + hint)
     cfg: dict[str, Any] = {}

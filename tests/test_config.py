@@ -144,6 +144,8 @@ def main() -> None:
               "a refusal of an unknown setting says how to try it anyway")
         check("--unchecked-settings" not in refusal(lambda: parse(["--set", "train.lr=0"])),
               "a refusal of an invalid value doesn't suggest the flag")
+        check("--unchecked-settings" not in refusal(lambda: parse(["--set", "train.epoch=5", "--set", "train.lr=0"])),
+              "nor does one of an unknown setting and an invalid value, which the flag wouldn't fix")
         warnings = io.StringIO()
         with contextlib.redirect_stderr(warnings):
             cfg = parse(["--set", "train.epoch=5", "--unchecked-settings", "--set", "new.gain=[1, 2.5]"])
