@@ -37,7 +37,7 @@ import torchaudio
 
 from denoiser.config import UNCHECKED, add_config_args, describe_device, get_device, load_config
 from denoiser.model import describe_model, load_checkpoint
-from denoiser.pipeline import enhance, filterbank
+from denoiser.pipeline import enhance
 from denoiser.stream import StreamingDenoiser
 
 ReadBlock = Callable[[], torch.Tensor]  # the next stft.hop samples from the microphone
@@ -49,7 +49,7 @@ def why_not_live(cfg: dict[str, Any]) -> str | None:
     """Why a model with these settings can't run block by block, or None if it can."""
     if not cfg["stft"]["causal"]:
         return "it was trained with stft.causal = false, so every frame needs audio that comes after it"
-    if filterbank(cfg) is not None:
+    if cfg["model"].get("filterbank"):  # not loaded here: a missing file shouldn't hide the reason
         return "it works on a learned filterbank (model.filterbank), which only runs on whole recordings"
     return None
 
@@ -131,7 +131,7 @@ def denoise_recording(model: torch.nn.Module, cfg: dict[str, Any], wav: torch.Te
         return denoised
     print(f"Denoised as a whole recording: this model can't run live, {reason}.")
     with torch.no_grad():
-        return enhance(model, wav.to(device), cfg).cpu()
+        return enhance(model, wav[None].to(device), cfg)[0].cpu()  # a filterbank needs (batch, samples)
 
 
 def import_sounddevice() -> ModuleType:

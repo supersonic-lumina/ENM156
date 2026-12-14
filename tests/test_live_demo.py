@@ -31,6 +31,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import live_demo  # noqa: E402
 from denoiser.config import load_config, merge  # noqa: E402
+from denoiser.filterbank import make_filterbank, save_filterbank  # noqa: E402
 from denoiser.model import make_model, save_checkpoint  # noqa: E402
 from denoiser.pipeline import enhance  # noqa: E402
 from denoiser.stream import StreamingDenoiser  # noqa: E402
@@ -121,6 +122,19 @@ def check_recordings(tmp: Path, wav: torch.Tensor) -> None:
     worst = (torch.from_numpy(written) - whole.clamp(-1, 1)).abs().max().item()
     check(worst < 1e-3 and "can't run live" in printed and "stft.causal = false" in printed,
           "a model with centred frames denoises the recording as a whole, and says why")
+
+    fb = {"filters": 16, "kernel": 32, "stride": 16, "relu": True}
+    save_filterbank(make_filterbank(fb), fb, tmp / "bank.pt")
+    banked, banked_cfg = small_model("mlp")
+    banked_cfg["model"].update(output="mask", filterbank=str(tmp / "bank.pt"))
+    torch.manual_seed(0)
+    banked = make_model(banked_cfg).eval()
+    save_checkpoint(banked, banked_cfg, tmp / "banked.pt")
+    printed = quiet(lambda: live_demo.main([str(tmp / "banked.pt"), "--input", str(tmp / "mono.wav"),
+                                            "--output", str(tmp / "banked.wav"), "--set", 'data.device="cpu"']))
+    written, _ = sf.read(str(tmp / "banked.wav"), dtype="float32")
+    check(len(written) == len(wav) and "can't run live" in printed and "filterbank" in printed,
+          "a model on a learned filterbank denoises the recording as a whole, and says why")
 
     def no_sound_card() -> None:
         raise AssertionError("the sound card was asked for")
