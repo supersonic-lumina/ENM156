@@ -165,7 +165,7 @@ def main():
             n_steps += 1
             opt.zero_grad()
             loss, terms = criterion(model, noisy, clean)
-            if i + size in batches:  # cut the next crops now, while the GPU still works on this batch
+            if i + size in batches:  # cut the next crops during this forward pass (the copy to the GPU still waits)
                 crops = random_crops(train[i + size:i + 2 * size], crop, device)
             if not torch.isfinite(loss):  # e.g. an all-silent output
                 skipped += 1
