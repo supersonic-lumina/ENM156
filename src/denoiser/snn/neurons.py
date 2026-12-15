@@ -15,15 +15,15 @@ import torch
 import torch.nn as nn
 
 
-SURROGATES = ("fast_sigmoid", "triangle", "arctan")
+SURROGATES = ("fast_sigmoid", "triangle", "arctan")  # config.py takes these as the choices of snn.surrogate
 
 
-def check_surrogate(shape):
+def check_surrogate(shape: str) -> None:
     if shape not in SURROGATES:
         raise SystemExit(f"snn.surrogate must be one of {SURROGATES}, got {shape!r}")
 
 
-def surrogate_grad(x, slope, shape="fast_sigmoid"):
+def surrogate_grad(x: torch.Tensor, slope: float, shape: str = "fast_sigmoid") -> torch.Tensor:
     """The stand-in slope of a spike at x = potential - threshold, used by every
     backward pass. Each shape is 1 at the threshold and falls off on both sides,
     faster for a higher slope:
