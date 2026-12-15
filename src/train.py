@@ -96,7 +96,7 @@ def main():
     schedule, step = LrSchedule(tr, steps_per_epoch), 0
     for epoch in range(1, tr["epochs"] + 1):
         clips, firsts = epoch_crops(train.frames, crop)
-        total_loss, grad_norms = 0.0, []
+        total_loss, grad_norms, skipped = 0.0, [], 0
         for i in range(0, len(clips), crops_per_batch):
             c, f = clips[i:i + crops_per_batch], firsts[i:i + crops_per_batch]
             x, y = crop_batch(train, c, f, crop, history, cfg, device, tr["clean_share"])
@@ -109,6 +109,7 @@ def main():
             total_loss += loss.item() * len(c)
             norm = clip_gradients(model, tr["grad_clip"])
             if tr["grad_clip"] > 0 and not torch.isfinite(norm):  # clipping can't fix it: inf * 0 = nan
+                skipped += 1
                 continue
             grad_norms.append(norm)
             opt.step()
@@ -118,7 +119,8 @@ def main():
         val_loss = evaluate_loss(model, val, cfg, device)
         model.train()
         print(f"epoch {epoch:3d}  train_loss={train_loss:.5f}  val_loss={val_loss:.5f}  "
-              f"lr={lr:.1e}" + describe_grad_norms(grad_norms, tr["grad_clip"]))
+              f"lr={lr:.1e}" + describe_grad_norms(grad_norms, tr["grad_clip"])
+              + (f"  (skipped {skipped} non-finite batches)" if skipped else ""))
         saver.epoch_done(model, cfg, epoch, val_loss)
 
     saver.finish(model, cfg, out_dir / "model.pt", tr["epochs"], val_loss)
