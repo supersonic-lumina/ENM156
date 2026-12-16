@@ -85,7 +85,9 @@ def save_checkpoint(model, cfg, path, **info):
     CheckpointSaver.finish) is replaced, not changed."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    torch.save({"config": {s: cfg[s] for s in MODEL_SECTIONS},
+    stored = {s: cfg[s] for s in MODEL_SECTIONS}
+    stored["data"] = {"sample_rate": cfg["data"]["sample_rate"]}  # the rate it was trained at
+    torch.save({"config": stored,
                 "state_dict": model.state_dict(), "info": info}, tmp)
     os.replace(tmp, path)
 
@@ -214,7 +216,8 @@ class LrSchedule:
 def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
                     checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
     """Rebuilds the model from a checkpoint. Its stored settings replace the
-    stft/model settings of cfg; returns (model, cfg used). Stops if a stored
+    stft/model settings of cfg, and data.sample_rate if it was saved (older
+    checkpoints keep cfg's); returns (model, cfg used). Stops if a stored
     setting has a value SETTINGS doesn't allow. With checked=False
     (--unchecked-settings) a number outside its limits only gives a warning,
     to load a checkpoint saved before that limit; a wrong type or choice stops."""
@@ -259,12 +262,12 @@ def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
 def initial_model(cfg: dict[str, Any], device: torch.device, path: str,
                   checked: bool = True) -> tuple[torch.nn.Module, dict[str, Any]]:
     """The model a training run starts from: a fresh one if path is "", else
-    that checkpoint, whose stft/model settings then replace cfg's (the
-    features have to match the ones it was trained on). Returns (model, cfg).
+    that checkpoint, whose stft/model settings and sample rate then replace
+    cfg's (the features have to match the ones it was trained on). Returns (model, cfg).
     `checked` as in load_checkpoint."""
     if not path:
         return make_model(cfg).to(device), cfg
-    print(f"Starting from {path} (its stft/model settings replace the configured ones)")
+    print(f"Starting from {path} (its stft/model settings and sample rate replace the configured ones)")
     return load_checkpoint(resolve_path(path), cfg, device, checked)
 
 

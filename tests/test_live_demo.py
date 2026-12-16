@@ -9,6 +9,9 @@ Checks live_demo.py without a sound card, on untrained models and random audio:
   - the live loop with a made-up microphone and speakers: the denoised blocks
     are what the recording gives, the unprocessed sound is delayed alike, the
     switch and the stop work
+  - the checkpoint keeps the sample rate it was trained at: a model trained at
+    8 kHz denoises and writes at 8 kHz; an older checkpoint without it keeps
+    the configured rate
   - a missing file, and a checkpoint whose weights don't fit its settings, are
     errors that say what is wrong
   - without the sounddevice package the message says what to install
@@ -32,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import live_demo  # noqa: E402
 from denoiser.config import load_config, merge  # noqa: E402
 from denoiser.filterbank import make_filterbank, save_filterbank  # noqa: E402
-from denoiser.model import make_model, save_checkpoint  # noqa: E402
+from denoiser.model import load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from denoiser.pipeline import enhance  # noqa: E402
 from denoiser.stream import StreamingDenoiser  # noqa: E402
 
@@ -162,6 +165,27 @@ def check_recordings(tmp: Path, wav: torch.Tensor) -> None:
           "a missing recording is an error that names it")
 
 
+def check_sample_rate(tmp: Path, wav: torch.Tensor) -> None:
+    model, cfg = small_model("mlp")
+    cfg["data"]["sample_rate"] = 8000
+    save_checkpoint(model, cfg, tmp / "rate8k.pt")
+    _, loaded = load_checkpoint(tmp / "rate8k.pt", load_config(), CPU)
+    check(loaded["data"]["sample_rate"] == 8000, "a checkpoint gives back the sample rate it was trained at")
+    sf.write(str(tmp / "mono16k.wav"), wav.numpy(), 16000)
+    quiet(lambda: live_demo.main([str(tmp / "rate8k.pt"), "--input", str(tmp / "mono16k.wav"),
+                                  "--output", str(tmp / "out8k.wav"), "--set", 'data.device="cpu"']))
+    written, rate = sf.read(str(tmp / "out8k.wav"), dtype="float32")
+    check(rate == 8000 and abs(len(written) - len(wav) // 2) <= 1,
+          "a model trained at 8 kHz denoises a 16 kHz recording at 8 kHz, without --set data.sample_rate")
+
+    checkpoint = torch.load(tmp / "rate8k.pt", weights_only=True)
+    del checkpoint["config"]["data"]  # saved before the sample rate was stored
+    torch.save(checkpoint, tmp / "old.pt")
+    _, loaded = load_checkpoint(tmp / "old.pt", load_config(), CPU)
+    check(loaded["data"]["sample_rate"] == load_config()["data"]["sample_rate"],
+          "an older checkpoint without it keeps the configured sample rate")
+
+
 def check_live_loop(wav: torch.Tensor) -> None:
     model, cfg = small_model("snn")
     hop, delay = cfg["stft"]["hop"], cfg["stft"]["n_fft"] - cfg["stft"]["hop"]
@@ -224,6 +248,7 @@ def main() -> None:
     check_blocks_equal_whole(wav)
     with tempfile.TemporaryDirectory() as tmp:
         check_recordings(Path(tmp), wav)
+        check_sample_rate(Path(tmp), wav)
     check_live_loop(wav)
     check_messages()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
