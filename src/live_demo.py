@@ -15,11 +15,13 @@ work while it runs:
 
   d  denoising on / off (off: the unprocessed sound, delayed alike, so only the noise changes)
   l  listening on / off (the sound in your own speakers or headphones)
-  m  sending to the second output of --send-to on / off, e.g. a virtual cable that other
-     programs pick as their microphone (VB-CABLE on Windows, BlackHole on macOS)
-  s  make the microphone for other programs the system's default (not available yet)
+  m  microphone for other programs on / off: they can pick "Denoised microphone" as input
+  s  make that microphone the system's default, or put the one from before back
   q  stop
 
+The microphone for other programs is made with PipeWire, which most current Linux
+desktops run. On other systems, install a virtual cable (VB-CABLE on Windows,
+BlackHole on macOS) and pass its input as --send-to: m then switches sending to it.
 --microphone and --speakers pick other devices than the system's defaults.
 
 A recording goes through the same blocks, which also measures whether the model keeps
@@ -34,6 +36,7 @@ The microphone and the speakers need the sounddevice package (see requirements.t
 import argparse
 import contextlib
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -51,6 +54,7 @@ from denoiser.config import UNCHECKED, add_config_args, describe_device, get_dev
 from denoiser.model import describe_model, load_checkpoint
 from denoiser.pipeline import enhance
 from denoiser.stream import StreamingDenoiser
+from denoiser.virtual_mic import DESCRIPTION, VirtualMicrophone, unavailable
 
 ReadBlock = Callable[[], torch.Tensor]  # the next stft.hop samples from the microphone
 WriteBlock = Callable[[torch.Tensor], None]  # stft.hop samples to a sound card or a program
@@ -376,16 +380,37 @@ def live(model: torch.nn.Module, cfg: dict[str, Any], device: torch.device, micr
     def to_frames(block: torch.Tensor) -> Any:
         return block.clamp(-1, 1).numpy().reshape(-1, 1)
 
+    virtual = VirtualMicrophone(sample_rate) if cable is None and unavailable() is None else None
+
     def send(on: bool) -> str | None:
-        """The m key: sending to the cable needs nothing."""
-        return None if cable is not None else "pass a second output, e.g. a virtual cable, as --send-to"
+        """The m key: sending to the cable needs nothing; the virtual microphone is made or removed."""
+        if cable is not None:
+            return None
+        if virtual is None:
+            return f"{unavailable()}; on other systems pass a virtual cable as --send-to"
+        try:
+            if on:
+                virtual.start()
+            else:
+                virtual.stop()
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            return str(error)
+        return None
 
     def make_default(on: bool) -> str | None:
-        return "choose the cable in the system's settings"
+        if virtual is None:
+            return "only for the microphone this script makes itself; choose the cable in the system's settings"
+        try:
+            virtual.set_default(on)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            return str(error)
+        return None
 
     def send_block(block: torch.Tensor) -> None:
         if cable is not None:
             cable.write(to_frames(block))
+        elif virtual is not None:
+            virtual.write(block)
 
     controls = Controls(send, make_default)
     timing = None
@@ -393,8 +418,10 @@ def live(model: torch.nn.Module, cfg: dict[str, Any], device: torch.device, micr
         stack.enter_context(stream)
         if cable is not None:
             stack.enter_context(cable)
+        if virtual is not None:
+            stack.callback(virtual.stop)  # also puts the default microphone back
         card_ms = 1000 * sum(stream.latency)
-        target = "the cable of --send-to" if cable is not None else "needs --send-to"
+        target = "the cable of --send-to" if cable is not None else f'"{DESCRIPTION}"'
         print(f"Live: delay {1000 * denoiser.latency / sample_rate:.0f} ms from the model's frames plus about "
               f"{card_ms:.0f} ms from the sound card. Use headphones, or the speakers feed the microphone.\n"
               f"Keys: d denoise, l listen, m microphone for other programs ({target}), s make it the default, q quit.\n"

@@ -11,6 +11,9 @@ Checks live_demo.py without a sound card, on untrained models and random audio:
     listening off plays silence, sending goes to the second output only while
     it is on
   - the keys: what each one switches, and what it says when it can't
+  - the virtual microphone with made-up PipeWire tools: the commands it runs,
+    the default microphone put back, a player that has gone; making it the
+    default is refused when the script would get its own sound back
   - the checkpoint keeps the sample rate it was trained at: a model trained at
     8 kHz denoises and writes at 8 kHz; an older checkpoint without it keeps
     the configured rate
@@ -29,6 +32,10 @@ import builtins
 import contextlib
 import copy
 import io
+import json
+import os
+import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -48,6 +55,7 @@ from denoiser.filterbank import make_filterbank, save_filterbank  # noqa: E402
 from denoiser.model import load_checkpoint, make_model, save_checkpoint  # noqa: E402
 from denoiser.pipeline import enhance  # noqa: E402
 from denoiser.stream import StreamingDenoiser  # noqa: E402
+from denoiser.virtual_mic import VirtualMicrophone, feedback_through  # noqa: E402
 
 CPU = torch.device("cpu")
 SMALL = {
@@ -269,6 +277,136 @@ def check_keys() -> None:
           "the status fits one row of 80 columns, and a longer line is cut to one row")
 
 
+class FakeProcess:
+    """A child process that records what is written to it."""
+
+    def __init__(self, command: list[str]) -> None:
+        self.command, self.stdin, self.ended = command, self, False
+        self.written = b""
+        self.broken = False
+
+    def write(self, data: bytes) -> None:
+        if self.broken:
+            raise BrokenPipeError
+        self.written += data
+
+    def close(self) -> None:
+        pass
+
+    def poll(self) -> int | None:
+        return 0 if self.ended else None
+
+    def terminate(self) -> None:
+        self.ended = True
+
+    def wait(self, timeout: float) -> int:
+        return 0
+
+
+def check_virtual_microphone() -> None:
+    started: list[FakeProcess] = []
+    commands: list[list[str]] = []
+    def node(node_id: int, name: str, client: int, media_class: str = "Audio/Source") -> dict:
+        return {"id": node_id, "type": "PipeWire:Interface:Node",
+                "info": {"props": {"node.name": name, "client.id": client, "media.class": media_class}}}
+
+    def client(client_id: int, name: str, pid: int) -> dict:
+        return {"id": client_id, "type": "PipeWire:Interface:Client",
+                "info": {"props": {"application.name": name, "application.process.id": pid}}}
+
+    def link(source: int, listener: int) -> dict:
+        return {"type": "PipeWire:Interface:Link", "info": {"output-node-id": source, "input-node-id": listener}}
+
+    # this process (client 1) records from the headset (node 10); our microphone is node 20
+    headset_setting = {"subject": 0, "key": "default.configured.audio.source", "value": {"name": "my_headset"}}
+    settings = {"props": {"metadata.name": "default"},
+                "metadata": [headset_setting,
+                             {"subject": 0, "key": "default.audio.source", "value": {"name": "my_headset"}}]}
+    dump = [client(1, "python", os.getpid()), client(2, "Effects", 4242),
+            node(10, "my_headset", 3), node(20, "enm156_denoised", 4), node(21, "enm156_denoised_sink", 4),
+            node(30, "our capture", 1, "Stream/Input/Audio"), link(10, 30), settings]
+
+    def popen(command: list[str], **_: object) -> FakeProcess:
+        started.append(FakeProcess(command))
+        return started[-1]
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(dump))
+
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    loopback, player = (process.command for process in started)
+    check(loopback[0] == "pw-loopback" and any("media.class=Audio/Source" in part for part in loopback)
+          and player[0] == "pw-cat" and "enm156_denoised_sink" in player and "16000" in player and mic.active,
+          "start: pw-loopback makes the source, pw-cat plays into its sink at the model's sample rate")
+    mic.write(torch.tensor([0.5, -2.0]))
+    check(started[1].written == struct.pack("<2f", 0.5, -1.0), "write: 32-bit float samples, limited to +-1")
+
+    def metadata_commands(since: int) -> list[list[str]]:
+        return [command[3:] for command in commands[since:] if command[0] == "pw-metadata"]
+
+    mic.set_default(True, settle_seconds=0)
+    check(metadata_commands(0) == [["30", "target.object", "my_headset"],
+                                   ["0", "default.configured.audio.source", '{"name": "enm156_denoised"}']]
+          and mic.is_default,
+          "set_default: our own capture is told to stay on the real microphone, then ours becomes the default")
+    before_stop = len(commands)
+    mic.stop()
+    check(metadata_commands(before_stop) == [["0", "default.configured.audio.source", '{"name": "my_headset"}'],
+                                             ["-d", "30", "target.object"]]
+          and not mic.is_default and all(process.ended for process in started) and not mic.active,
+          "stop: the default from before is put back, our capture is let go, both processes are ended")
+    mic.stop()
+    check(len(started) == 2, "stop twice does nothing more")
+
+    check(feedback_through(dump) is None, "no feedback while our capture hears the headset")
+    check(feedback_through([*dump, link(20, 30)]) == "this script itself",
+          "feedback: our capture connected to our own microphone")
+    # an effects program (client 2): its filter (node 40) hears the default, our capture hears its source (node 41)
+    effects = [node(40, "filter", 2, "Stream/Input/Audio"), node(41, "effects_source", 2), link(41, 30)]
+    through_effects = [item for item in dump if item != link(10, 30)] + effects
+    check(feedback_through([*through_effects, link(10, 40)]) is None,
+          "no feedback while the effects program hears the headset")
+    check(feedback_through([*through_effects, link(20, 40)]) == "Effects",
+          "feedback: a program that hears our microphone and owns the source our capture hears, by its name")
+
+    real_dump = list(dump)
+    dump[:] = [*through_effects, link(20, 40)]  # as PipeWire looks once ours is the default
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    before = len(commands)
+    try:
+        mic.set_default(True, settle_seconds=0)
+        refusal = ""
+    except RuntimeError as error:
+        refusal = str(error)
+    check("Effects" in refusal and not mic.is_default
+          and metadata_commands(before)[-2] == ["0", "default.configured.audio.source", '{"name": "my_headset"}'],
+          "set_default: with feedback it is refused, naming the program, and the default is put back")
+    mic.stop()
+
+    dump[:] = [item for item in real_dump if item is not settings]  # no default configured this time
+    dump.append({"props": {"metadata.name": "default"}, "metadata": []})
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    mic.set_default(True, settle_seconds=0)
+    mic.set_default(False)
+    check(metadata_commands(0)[-1] == ["-d", "0", "default.configured.audio.source"] and mic.pinned == [],
+          "with no default configured before, ours is removed instead of replaced")
+    started[-1].broken = True
+    mic.write(torch.zeros(4))
+    check(not mic.active and all(process.ended for process in started), "a player that has gone stops the microphone")
+
+    dump.clear()  # PipeWire never shows the nodes
+    try:
+        VirtualMicrophone(16000, run=run, popen=popen).start(wait_seconds=0.2)
+        failed = False
+    except RuntimeError:
+        failed = True
+    check(failed and started[-1].ended, "if the microphone never appears, start fails and cleans up")
+
+
 class FakeError(Exception):
     pass
 
@@ -334,12 +472,12 @@ def run_live_mode(lines: list[str], **options: object) -> tuple[str, list[FakeSt
         return made
 
     fake = types.SimpleNamespace(Stream=stream, OutputStream=stream, PortAudioError=FakeError)
-    real = (live_demo.import_sounddevice, sys.stdin)
-    live_demo.import_sounddevice, sys.stdin = lambda: fake, keyboard
+    real = (live_demo.import_sounddevice, live_demo.unavailable, sys.stdin)
+    live_demo.import_sounddevice, live_demo.unavailable, sys.stdin = lambda: fake, lambda: "no PipeWire here", keyboard
     try:
         printed = quiet(lambda: live_demo.live(model, cfg, CPU, **options))
     finally:
-        live_demo.import_sounddevice, sys.stdin = real
+        live_demo.import_sounddevice, live_demo.unavailable, sys.stdin = real
     return printed, FakeStream.opened
 
 
@@ -350,8 +488,8 @@ def check_live_mode() -> None:
           "live opens the chosen microphone and speakers at the model's sample rate, one hop per block")
     check(len(card.written) >= 20 and all(block.shape == (64, 1) for block in card.written),
           "every block read is played, as one column of frames")
-    check("mic: pass a second output" in printed and "--send-to" in printed,
-          "m without --send-to says what to pass")
+    check("mic: no PipeWire here" in printed and "--send-to" in printed,
+          "m without PipeWire and without --send-to says what is missing and what to pass")
     check("Whole run:" in printed and "delay 8 ms" in printed,
           "it prints the delay at the start and the timing at the end")
 
@@ -419,6 +557,7 @@ def main() -> None:
         check_sample_rate(Path(tmp), wav)
     check_live_loop(wav)
     check_keys()
+    check_virtual_microphone()
     check_live_mode()
     check_messages()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
