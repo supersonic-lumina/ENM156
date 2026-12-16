@@ -14,6 +14,9 @@ Checks live_demo.py without a sound card, on untrained models and random audio:
   - the virtual microphone with made-up PipeWire tools: the commands it runs,
     the default microphone put back, a player that has gone; making it the
     default is refused when the script would get its own sound back
+  - when a PipeWire tool fails or the key and audio threads meet, nothing is
+    left behind: stop() during a write, a failing pw-dump in start(), a failing
+    default write, a full pipe; a failed key is shown and the others still work
   - the checkpoint keeps the sample rate it was trained at: a model trained at
     8 kHz denoises and writes at 8 kHz; an older checkpoint without it keeps
     the configured rate
@@ -262,6 +265,26 @@ def check_keys() -> None:
     check(not controls.sending and not controls.default and calls[2:] == [("default", False), ("send", False)],
           "m again: the default is put back before the microphone is removed")
 
+    def broken_dump(on: bool) -> str | None:
+        raise json.JSONDecodeError("Expecting value", "", 0)
+    crashing = live_demo.Controls(send=broken_dump)
+    crashing.handle("m")
+    crashing.handle("d")
+    check(not crashing.sending and "JSONDecodeError" in crashing.message and not crashing.denoise,
+          "an unexpected error in a switch is shown, and the keys after it still work")
+
+    lost = [False]
+    controls = live_demo.Controls(send=lambda on: None, make_default=lambda on: None, lost=lambda: lost[0])
+    for key in "ms":
+        controls.handle(key)
+    lost[0] = True  # the player went away
+    controls.notice_lost()
+    check(not controls.sending and not controls.default and "[s] default off" in controls.status()
+          and "stopped by itself" in controls.message,
+          "when the microphone stops by itself, the status shows it off, the default too")
+    controls.handle("s")
+    check(not controls.default and "first" in controls.message, "then s asks for the microphone first")
+
     failing = live_demo.Controls(send=lambda on: "no PipeWire here")
     failing.handle("m")
     check(not failing.sending and "no PipeWire here" in failing.message, "a switch that fails stays off and says why")
@@ -278,20 +301,30 @@ def check_keys() -> None:
 
 
 class FakeProcess:
-    """A child process that records what is written to it."""
+    """A child process that records what is written to it. `room` limits how many bytes
+    one write takes, as a full pipe does; `slow` makes a write take that long."""
 
     def __init__(self, command: list[str]) -> None:
         self.command, self.stdin, self.ended = command, self, False
         self.written = b""
-        self.broken = False
+        self.broken = self.closed = False
+        self.room: int | None = None
+        self.slow = 0.0
+        self.writing = threading.Event()
 
-    def write(self, data: bytes) -> None:
+    def write(self, data: bytes) -> int | None:
+        self.writing.set()
+        time.sleep(self.slow)
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
         if self.broken:
             raise BrokenPipeError
-        self.written += data
+        taken = data if self.room is None else data[:self.room]
+        self.written += taken
+        return len(taken) if taken else None
 
     def close(self) -> None:
-        pass
+        self.closed = True
 
     def poll(self) -> int | None:
         return 0 if self.ended else None
@@ -318,10 +351,11 @@ def check_virtual_microphone() -> None:
         return {"type": "PipeWire:Interface:Link", "info": {"output-node-id": source, "input-node-id": listener}}
 
     # this process (client 1) records from the headset (node 10); our microphone is node 20
-    headset_setting = {"subject": 0, "key": "default.configured.audio.source", "value": {"name": "my_headset"}}
+    headset_setting = {"subject": 0, "key": "default.configured.audio.source", "type": "Spa:String:JSON",
+                       "value": {"name": "my_headset"}}
     settings = {"props": {"metadata.name": "default"},
-                "metadata": [headset_setting,
-                             {"subject": 0, "key": "default.audio.source", "value": {"name": "my_headset"}}]}
+                "metadata": [headset_setting, {"subject": 0, "key": "default.audio.source",
+                                               "type": "Spa:String:JSON", "value": {"name": "my_headset"}}]}
     dump = [client(1, "python", os.getpid()), client(2, "Effects", 4242),
             node(10, "my_headset", 3), node(20, "enm156_denoised", 4), node(21, "enm156_denoised_sink", 4),
             node(30, "our capture", 1, "Stream/Input/Audio"), link(10, 30), settings]
@@ -348,13 +382,15 @@ def check_virtual_microphone() -> None:
 
     mic.set_default(True, settle_seconds=0)
     check(metadata_commands(0) == [["30", "target.object", "my_headset"],
-                                   ["0", "default.configured.audio.source", '{"name": "enm156_denoised"}']]
+                                   ["0", "default.configured.audio.source", '{"name": "enm156_denoised"}',
+                                    "Spa:String:JSON"]]
           and mic.is_default,
-          "set_default: our own capture is told to stay on the real microphone, then ours becomes the default")
+          "set_default: our own capture is told to stay on the real microphone, then ours becomes the default "
+          "(written as JSON, like pactl and wpctl do)")
     before_stop = len(commands)
     mic.stop()
-    check(metadata_commands(before_stop) == [["0", "default.configured.audio.source", '{"name": "my_headset"}'],
-                                             ["-d", "30", "target.object"]]
+    check(metadata_commands(before_stop) == [["0", "default.configured.audio.source", '{"name": "my_headset"}',
+                                              "Spa:String:JSON"], ["-d", "30", "target.object"]]
           and not mic.is_default and all(process.ended for process in started) and not mic.active,
           "stop: the default from before is put back, our capture is let go, both processes are ended")
     mic.stop()
@@ -382,7 +418,8 @@ def check_virtual_microphone() -> None:
     except RuntimeError as error:
         refusal = str(error)
     check("Effects" in refusal and not mic.is_default
-          and metadata_commands(before)[-2] == ["0", "default.configured.audio.source", '{"name": "my_headset"}'],
+          and metadata_commands(before)[-2] == ["0", "default.configured.audio.source", '{"name": "my_headset"}',
+                                                "Spa:String:JSON"],
           "set_default: with feedback it is refused, naming the program, and the default is put back")
     mic.stop()
 
@@ -396,7 +433,15 @@ def check_virtual_microphone() -> None:
           "with no default configured before, ours is removed instead of replaced")
     started[-1].broken = True
     mic.write(torch.zeros(4))
-    check(not mic.active and all(process.ended for process in started), "a player that has gone stops the microphone")
+    check(not mic.active and mic.lost and wait_for(lambda: all(process.ended for process in started)),
+          "a player that has gone stops the microphone, in the background")
+    try:
+        mic.set_default(True, settle_seconds=0)
+        refusal = ""
+    except RuntimeError as error:
+        refusal = str(error)
+    check("isn't on" in refusal and not mic.is_default,
+          "set_default on a microphone that has stopped is an error, not a silent success")
 
     dump.clear()  # PipeWire never shows the nodes
     try:
@@ -405,6 +450,123 @@ def check_virtual_microphone() -> None:
     except RuntimeError:
         failed = True
     check(failed and started[-1].ended, "if the microphone never appears, start fails and cleans up")
+    dump[:] = real_dump
+    check_virtual_microphone_failures(dump, started, commands, popen, run)
+
+
+def wait_for(condition: Callable[[], bool], seconds: float = 2.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+def check_virtual_microphone_failures(dump: list[dict], started: list[FakeProcess], commands: list[list[str]],
+                                      popen: Callable[..., FakeProcess], run: Callable[..., object]) -> None:
+    """What happens when a PipeWire tool fails, or the two threads meet: nothing stays behind."""
+    def failing(when: Callable[[list[str]], bool], error: Exception) -> Callable[..., object]:
+        def run_or_fail(command: list[str], **options: object) -> object:
+            if when(command):
+                commands.append(command)
+                raise error
+            return run(command, **options)
+        return run_or_fail
+
+    def metadata_since(since: int) -> list[list[str]]:
+        return [command[3:] for command in commands[since:] if command[0] == "pw-metadata"]
+
+    # review #1: stop() on the key thread while write() is inside the pipe on the audio thread
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    player = started[-1]
+    player.slow = 0.2
+    errors: list[BaseException] = []
+
+    def audio_thread() -> None:
+        try:
+            mic.write(torch.zeros(4))
+        except BaseException as error:  # noqa: BLE001
+            errors.append(error)
+    writer = threading.Thread(target=audio_thread)
+    writer.start()
+    player.writing.wait(timeout=2)
+    mic.stop()
+    writer.join()
+    check(not errors and player.closed and not mic.lost,
+          "stop() while a block is being written waits for it, instead of closing the pipe under it")
+
+    # a full pipe drops blocks instead of waiting; a sample cut in half is finished first
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    player = started[-1]
+    player.room = 6  # one and a half samples
+    mic.write(torch.tensor([0.25, 0.5, 0.75]))
+    player.room = 0  # full
+    mic.write(torch.tensor([0.1]))
+    player.room = None
+    mic.write(torch.tensor([-0.25]))
+    check(player.written == struct.pack("<3f", 0.25, 0.5, -0.25) and mic.active,
+          "a full pipe drops blocks without waiting, and the stream stays in whole samples")
+    mic.stop()
+
+    # review #6: pw-dump fails while start() waits for the microphone
+    for error in (subprocess.TimeoutExpired(["pw-dump"], 10), json.JSONDecodeError("bad", "", 0)):
+        mic = VirtualMicrophone(16000, run=failing(lambda command: command[0] == "pw-dump", error), popen=popen)
+        try:
+            mic.start()
+            raised = False
+        except type(error):
+            raised = True
+        check(raised and started[-1].command[0] == "pw-loopback" and started[-1].ended and mic.loopback is None,
+              f"start: a failing pw-dump ({type(error).__name__}) ends pw-loopback before the error goes on")
+
+    # review #5: writing the default fails after the pins were written
+    is_default_write = (lambda command: command[0] == "pw-metadata" and command[4:5] == ["default.configured.audio.source"]
+                        and "-d" not in command)
+    mic = VirtualMicrophone(16000, run=failing(is_default_write, subprocess.TimeoutExpired(["pw-metadata"], 10)),
+                            popen=popen)
+    mic.start()
+    before = len(commands)
+    try:
+        mic.set_default(True, settle_seconds=0)
+        raised = False
+    except subprocess.TimeoutExpired:
+        raised = True
+    check(raised and not mic.is_default and mic.pinned == [] and metadata_since(before)[-1] == ["-d", "30", "target.object"],
+          "set_default: when writing the default fails, the pins are removed again and the error goes on")
+    mic.stop()
+
+    # the feedback check fails after ours became the default: the default from before is put back
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    dumps = iter([json.dumps(dump), "not json"])
+    mic.run = (lambda command, **options: subprocess.CompletedProcess(command, 0, stdout=next(dumps))
+               if command[0] == "pw-dump" else run(command, **options))
+    before = len(commands)
+    try:
+        mic.set_default(True, settle_seconds=0)
+        raised = False
+    except json.JSONDecodeError:
+        raised = True
+    check(raised and not mic.is_default and metadata_since(before)[-2][:3] == ["0", "default.configured.audio.source",
+                                                                              '{"name": "my_headset"}'],
+          "set_default: if the check for feedback fails, the default from before is put back")
+    mic.stop()
+
+    # a lost player is cleaned up in the background, but not a microphone started again meanwhile
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    started[-1].broken = True
+    with mic._control:  # the key thread is busy: the background stop has to wait
+        mic.write(torch.zeros(4))
+        mic.start()
+    restarted = started[-1]
+    time.sleep(0.1)
+    check(mic.active and not restarted.ended and started[-3].ended,
+          "m again after the player went away: the old processes are ended, the new microphone stays")
+    mic.stop()
 
 
 class FakeError(Exception):

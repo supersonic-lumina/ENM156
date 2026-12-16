@@ -197,9 +197,11 @@ class Controls:
     """What is switched on, changed by the listener's keys while the sound runs."""
 
     def __init__(self, send: Callable[[bool], str | None] | None = None,
-                 make_default: Callable[[bool], str | None] | None = None) -> None:
+                 make_default: Callable[[bool], str | None] | None = None,
+                 lost: Callable[[], bool] | None = None) -> None:
         """send(on) and make_default(on) do the switching for the m and s keys; each returns
-        None when it worked, else why it didn't. Left out, the key says it isn't available."""
+        None when it worked, else why it didn't. Left out, the key says it isn't available.
+        lost() says whether sending stopped by itself (the program it went to has gone)."""
         self.denoise = True
         self.listen = True
         self.sending = False  # to the microphone for other programs
@@ -208,11 +210,14 @@ class Controls:
         self.message = ""  # the answer to the last key, shown in the status line's place for a while
         self.message_until = 0.0
         self.message_is_new = False  # not shown yet: the status line is renewed at once
-        self._send, self._make_default = send, make_default
+        self._send, self._make_default, self._lost = send, make_default, lost
 
     def _switch(self, name: str, action: Callable[[bool], str | None] | None, what: str) -> None:
         wanted = not getattr(self, name)
-        problem = "not available here" if action is None else action(wanted)
+        try:
+            problem = "not available here" if action is None else action(wanted)
+        except Exception as error:  # noqa: BLE001  one failed key mustn't end the key thread
+            problem = f"{type(error).__name__}: {error}"
         if problem is None:
             setattr(self, name, wanted)
         else:
@@ -222,8 +227,15 @@ class Controls:
         self.message, self.message_until = message, time.monotonic() + MESSAGE_SECONDS
         self.message_is_new = True
 
+    def notice_lost(self) -> None:
+        """Shows sending, and the default, as off if sending stopped by itself."""
+        if self.sending and self._lost is not None and self._lost():
+            self.sending = self.default = False
+            self.say("mic: the microphone for other programs stopped by itself; m makes it again")
+
     def handle(self, key: str) -> None:
         key = key.strip().lower()
+        self.notice_lost()
         if key == "q":
             self.running = False
         elif key == "d":
@@ -263,7 +275,10 @@ def read_keys(controls: Controls) -> Callable[[], None]:
 
     def from_terminal() -> None:
         while controls.running:
-            controls.handle(sys.stdin.read(1))
+            key = sys.stdin.read(1)
+            if not key:  # the terminal has gone: stop, instead of reading nothing forever
+                controls.running = False
+            controls.handle(key)
 
     def nothing() -> None:
         pass
@@ -335,6 +350,7 @@ def run_live(denoiser: StreamingDenoiser, read_block: ReadBlock, play_block: Wri
         play_block(out if controls.listen else silence)
         if controls.sending and send_block is not None:
             send_block(out)
+        controls.notice_lost()
         if show is not None and (len(timer.times) % status_every == 0 or controls.message_is_new):
             show(controls, timer.timing(last=status_every))
     return timer.timing() if timer.times else None
@@ -413,7 +429,7 @@ def live(model: torch.nn.Module, cfg: dict[str, Any], device: torch.device, micr
         elif virtual is not None:
             virtual.write(block)
 
-    controls = Controls(send, make_default)
+    controls = Controls(send, make_default, lost=(lambda: virtual.lost) if virtual is not None else None)
     timing = None
     with contextlib.ExitStack() as stack:
         stack.enter_context(stream)
