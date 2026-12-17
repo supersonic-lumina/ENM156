@@ -23,8 +23,10 @@ reads of any size give the same samples. Sources with a rhythm (hum, siren, the
 fan's blades) follow the sample index; clicks and raindrops fall where their
 chunk's random numbers put them.
 
-Frequencies are in Hz, so the mix sounds the same at any sample rate from 8 kHz
-up, though the samples differ between rates.
+Frequencies are in Hz, so the mix sounds the same at any sample rate from 8 to
+192 kHz, though the samples differ between rates. The rate comes from the page,
+and setting up a source takes memory in proportion to it, so higher rates are
+refused.
 """
 import re
 import zlib
@@ -43,6 +45,7 @@ SOURCES: dict[str, tuple[int, int]] = {  # name: (lowest, highest level)
 }
 CHUNK = 4096
 MIN_SAMPLE_RATE = 8000
+MAX_SAMPLE_RATE = 192000
 KNEE = 0.9
 
 
@@ -173,9 +176,9 @@ class NoiseMix:
     """The sources at their levels, read as one stream from the start."""
 
     def __init__(self, levels: dict[str, int], seed: int, sample_rate: int):
-        if not isinstance(sample_rate, int) or sample_rate < MIN_SAMPLE_RATE:
-            raise ValueError(f"the sample rate has to be a whole number of Hz from {MIN_SAMPLE_RATE}, "
-                             f"not {sample_rate!r}")
+        if not isinstance(sample_rate, int) or not MIN_SAMPLE_RATE <= sample_rate <= MAX_SAMPLE_RATE:
+            raise ValueError(f"the sample rate has to be a whole number of Hz from {MIN_SAMPLE_RATE} "
+                             f"to {MAX_SAMPLE_RATE}, not {sample_rate!r}")
         for name, level in levels.items():
             if name not in SOURCES:
                 raise ValueError(f"there is no noise source {name!r}; there are {', '.join(SOURCES)}")

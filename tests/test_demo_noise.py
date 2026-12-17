@@ -93,6 +93,8 @@ def check_errors() -> None:
     check("0 to 70" in message({"rain": 71}, 0, 48000), "a level above the source's range is refused, with the range")
     check("0 to 100" in message({"pink": 2.5}, 0, 48000), "a level that isn't a whole number is refused")
     check("8000" in message({}, 0, 4000), "a sample rate under 8 kHz is refused")
+    check("192000" in message({}, 0, 10 ** 9), "a sample rate over 192 kHz is refused")
+    check(message({"pink": 10}, 0, 192000) == "", "a sample rate of 192 kHz is allowed")
     check("seed" in message({}, -1, 48000), "a negative seed is refused")
 
 
