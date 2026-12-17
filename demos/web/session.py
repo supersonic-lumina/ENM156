@@ -32,7 +32,7 @@ import torch
 from scipy.signal import firwin
 
 from denoiser.config import load_config, merge
-from denoiser.model import load_checkpoint
+from denoiser.model import load_checkpoint, stored_defaults
 from denoiser.snn.nets import SpikingModel
 from denoiser.snn.stats import CostMeter
 from denoiser.stream import StreamingDenoiser
@@ -74,7 +74,9 @@ class Resampler:
         n = self.phases.shape[1]
         buf = np.concatenate([self.history, x])
         total = self.consumed + len(x)
-        end = ((total - 1) * self.up) // self.down + 1 if total else 0  # outputs whose last input has arrived
+        # outputs whose last input has arrived: k * down < total * up. Holding back one more would
+        # leave its oldest tap pointing past the history kept for the next block
+        end = (total * self.up - 1) // self.down + 1
         t = np.arange(self.produced, end) * self.down
         i = t // self.up
         idx = (i - self.consumed + n - 1)[:, None] - np.arange(n)[None, :]
@@ -103,13 +105,18 @@ class ModelStream:
     """One checkpoint, run on the page's sound at its own rate."""
 
     def __init__(self, path: str | Path, cfg: dict[str, Any], sample_rate: int) -> None:
-        checkpoint = torch.load(path, map_location=CPU, weights_only=True)
-        if "config" in checkpoint:  # checked before building: a missing filterbank file shouldn't hide the reason
-            stored = copy.deepcopy(checkpoint["config"])
-            stored.pop("data", None)
-            if reason := why_not_live(merge(copy.deepcopy(cfg), stored)):
-                raise ValueError(f"{path} can't run live: {reason}")
-        self.model, self.cfg = load_checkpoint(path, cfg, CPU, adopt_rate=True)
+        # load_checkpoint stops with SystemExit on settings SETTINGS doesn't allow, and weights that
+        # don't fit the network raise RuntimeError: both become the ValueError a server can show
+        try:
+            checkpoint = torch.load(path, map_location=CPU, weights_only=True)
+            if "config" in checkpoint:  # checked before building: a missing filterbank file shouldn't hide the reason
+                stored = stored_defaults(copy.deepcopy(checkpoint["config"]))
+                stored.pop("data", None)
+                if reason := why_not_live(merge(copy.deepcopy(cfg), stored)):
+                    raise ValueError(f"{path} can't run live: {reason}")
+            self.model, self.cfg = load_checkpoint(path, cfg, CPU, adopt_rate=True)
+        except (SystemExit, RuntimeError) as error:
+            raise ValueError(f"{path} can't be loaded: {error}") from error
         if reason := why_not_live(self.cfg):
             raise ValueError(f"{path} can't run live: {reason}")
         self.rate = self.cfg["data"]["sample_rate"]
@@ -167,12 +174,16 @@ class ModelStream:
 class Session:
     def __init__(self, models: Sequence[str | Path], sample_rate: int, noise: Noise | None) -> None:
         """models: checkpoint paths; sample_rate: the page's; noise: anything with read(n), or None.
-        Raises ValueError with the reason for a checkpoint that can't run live."""
+        Raises ValueError with the reason for a checkpoint that can't be loaded or can't run live,
+        or for settings (config.toml, config.local.toml) that can't be loaded."""
         # Sets PyTorch's thread count for the whole process, not just this session: fine with one
         # session per process, but in a server with several it holds for all of them. Denormals are
         # flushed only in the calling thread, so process() should run in the thread that made the session.
         for_small_blocks(CPU)
-        cfg = load_config()
+        try:
+            cfg = load_config()
+        except SystemExit as error:
+            raise ValueError(f"the settings can't be loaded: {error}") from error
         self.sample_rate = sample_rate
         self.noise = noise
         self.models = [ModelStream(path, copy.deepcopy(cfg), sample_rate) for path in models]
