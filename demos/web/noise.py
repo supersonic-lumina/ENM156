@@ -184,6 +184,33 @@ class NoiseMix:
         self._start = 0  # the index of the next chunk's first sample
         self._left = np.zeros(0, np.float32)  # what the last read left of its chunk
 
+    @classmethod
+    def from_link(cls, link: str, sample_rate: int) -> "NoiseMix":
+        """From settings like "rain=40&fan=20&seed=8f3a": levels by name, the seed in 1-16 hex digits.
+
+        A leading ? or # is skipped. A source left out is at 0.
+        """
+        levels, seed, seen = {}, 0, set()
+        for part in filter(None, link.lstrip("?#").split("&")):
+            key, _, value = part.partition("=")
+            if key in seen:
+                raise ValueError(f"{key} is set twice in the noise settings")
+            seen.add(key)
+            if key == "seed":
+                if not re.fullmatch(r"[0-9a-fA-F]{1,16}", value):
+                    raise ValueError(f"the seed is 1 to 16 hex digits, not {value!r}")
+                seed = int(value, 16)
+            elif re.fullmatch(r"[0-9]{1,3}", value):
+                levels[key] = int(value)
+            else:
+                raise ValueError(f"{part!r} in the noise settings isn't name=level or seed=hex")
+        return cls(levels, seed, sample_rate)
+
+    def link(self) -> str:
+        """The settings as from_link() reads them: the sources that are on, then the seed."""
+        on = [f"{name}={level}" for name, level in self.levels.items() if level]
+        return "&".join(on + [f"seed={self.seed:x}"])
+
     def read(self, n: int) -> np.ndarray:
         """The next n samples, float32."""
         pieces, have = [self._left], len(self._left)

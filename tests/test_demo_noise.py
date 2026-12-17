@@ -6,6 +6,8 @@ Checks demos/web/noise.py:
   - each source keeps its samples when another source's level changes
   - a source alone at a level has the RMS that dbfs() gives
   - settings that don't exist are errors that say what is allowed
+  - a link gives the mix it describes, and link() gives a string that gives
+    the same samples again; a link that can't be read says why
 
   .venv/bin/python tests/test_demo_noise.py
 """
@@ -83,11 +85,40 @@ def check_errors() -> None:
     check("seed" in message({}, -1, 48000), "a negative seed is refused")
 
 
+def check_link() -> None:
+    mix = NoiseMix.from_link("rain=40&fan=20&seed=8F3A", 48000)
+    check(mix.levels["rain"] == 40 and mix.levels["fan"] == 20 and mix.levels["pink"] == 0 and mix.seed == 0x8F3A,
+          "a link sets the levels it names and the seed, and leaves the other sources at 0")
+    check(mix.link() == "fan=20&rain=40&seed=8f3a", f"link() gives the settings in SOURCES' order: {mix.link()}")
+    again = NoiseMix.from_link(mix.link(), 48000)
+    check(again.link() == mix.link() and np.array_equal(again.read(10000), mix.read(10000)),
+          "the string link() gives makes the same samples again")
+    check(NoiseMix.from_link("?seed=5&hum=10", 44100).link() == "hum=10&seed=5", "a leading ? is skipped")
+    check(NoiseMix.from_link("", 44100).link() == "seed=0" and not NoiseMix.from_link("", 44100).read(100).any(),
+          "an empty link is silence with seed 0")
+
+    def message(link: str) -> str:
+        try:
+            NoiseMix.from_link(link, 48000)
+        except ValueError as e:
+            return str(e)
+        return ""
+
+    for link, says, what in [("thunder=10", "there are", "an unknown source"),
+                             ("rain=95", "0 to 70", "a level out of range"),
+                             ("rain=loud", "name=level", "a level that isn't a number"),
+                             ("rain", "name=level", "a source without a level"),
+                             ("seed=xyz", "hex", "a seed that isn't hex"),
+                             ("seed=1&seed=2", "twice", "a setting given twice")]:
+        check(says in message(link), f"{what} is refused and the message says why: {message(link)!r}")
+
+
 def main() -> None:
     for sample_rate in (48000, 44100, 8000):
         check_blocks(sample_rate)
     check_levels()
     check_errors()
+    check_link()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
 
