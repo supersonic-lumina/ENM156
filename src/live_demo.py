@@ -95,8 +95,9 @@ class BlockTimer:
         self.times: list[float] = []
 
     def run(self, denoiser: StreamingDenoiser, block: torch.Tensor) -> torch.Tensor:
+        """The denoised block, on the CPU. The copy is timed too: on a GPU the work ends there."""
         started = time.perf_counter()
-        out = denoiser.process(block)
+        out = denoiser.process(block).cpu()
         self.times.append(time.perf_counter() - started)
         return out
 
@@ -116,7 +117,7 @@ def denoise_in_blocks(model: torch.nn.Module, cfg: dict[str, Any], wav: torch.Te
     n_blocks = -(-(len(wav) + delay) // hop)  # with silence after the end, to get the last samples out
     padded = torch.cat([wav, torch.zeros(n_blocks * hop - len(wav))])
     timer = BlockTimer(hop / sample_rate)
-    out = torch.cat([timer.run(denoiser, block).cpu() for block in padded.split(hop)])
+    out = torch.cat([timer.run(denoiser, block) for block in padded.split(hop)])
     return out[delay:delay + len(wav)], timer.timing()
 
 
@@ -183,7 +184,7 @@ def run_live(denoiser: StreamingDenoiser, read_block: ReadBlock, write_block: Wr
     report_every = max(round(REPORT_SECONDS * sample_rate / hop), 1)
     while switch.running and (max_blocks is None or len(timer.times) < max_blocks):
         block = read_block()
-        denoised = timer.run(denoiser, block).cpu()
+        denoised = timer.run(denoiser, block)
         waiting = torch.cat([waiting, block])
         unprocessed, waiting = waiting[:hop], waiting[hop:]
         write_block(denoised if switch.denoised else unprocessed)
@@ -263,7 +264,8 @@ def main(argv: list[str] | None = None) -> None:
     cfg = load_config(args.set)
     device = get_device(cfg)
     try:
-        model, cfg = load_checkpoint(args.model, cfg, device, checked=UNCHECKED not in args.set)
+        # adopt_rate: the recording or the microphone is read at the model's rate after this
+        model, cfg = load_checkpoint(args.model, cfg, device, checked=UNCHECKED not in args.set, adopt_rate=True)
     except RuntimeError as error:  # load_state_dict: the weights don't fit the network its settings describe
         reason = " ".join(str(error).split())[:200]
         raise SystemExit(f"{args.model} doesn't fit this version of the code: {reason}\n"

@@ -240,7 +240,9 @@ Or one at a time:
 ## Checkpoints and data
 
 Each checkpoint stores the `stft` and `model` settings it was trained with,
-so `evaluate.py` and the live denoiser rebuild it without extra flags.
+so `evaluate.py` and the live denoiser rebuild it without extra flags, and the
+sample rate: scripts stop if it differs from `data.sample_rate` (pass
+`--set data.sample_rate=...`), except `live_demo.py`, which reads its audio at the model's rate.
 Besides the final `model.pt`, `train.save_checkpoints` can keep every
 epoch's model, the best one so far, or the 3 best (see config.toml).
 Everything a training run prints is also saved to `log.txt` next to them.

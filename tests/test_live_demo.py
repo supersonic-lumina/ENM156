@@ -169,8 +169,14 @@ def check_sample_rate(tmp: Path, wav: torch.Tensor) -> None:
     model, cfg = small_model("mlp")
     cfg["data"]["sample_rate"] = 8000
     save_checkpoint(model, cfg, tmp / "rate8k.pt")
-    _, loaded = load_checkpoint(tmp / "rate8k.pt", load_config(), CPU)
-    check(loaded["data"]["sample_rate"] == 8000, "a checkpoint gives back the sample rate it was trained at")
+    try:
+        load_checkpoint(tmp / "rate8k.pt", load_config(), CPU)
+        check(False, "a checkpoint trained at another sample rate than the configured one stops the load")
+    except SystemExit as stop:
+        check("8000 Hz" in str(stop) and "data.sample_rate=8000" in str(stop),
+              "a checkpoint trained at another sample rate stops the load and says what to pass")
+    _, loaded = load_checkpoint(tmp / "rate8k.pt", load_config(), CPU, adopt_rate=True)
+    check(loaded["data"]["sample_rate"] == 8000, "with adopt_rate a checkpoint gives back the sample rate it was trained at")
     sf.write(str(tmp / "mono16k.wav"), wav.numpy(), 16000)
     quiet(lambda: live_demo.main([str(tmp / "rate8k.pt"), "--input", str(tmp / "mono16k.wav"),
                                   "--output", str(tmp / "out8k.wav"), "--set", 'data.device="cpu"']))
