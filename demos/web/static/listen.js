@@ -25,7 +25,7 @@ export async function setupListening(serverSession, reopen) {
   await context.audioWorklet.addModule("worklets.js");
 
   const capture = new AudioWorkletNode(context, "capture", {
-    channelCount: 1,
+    channelCount: 2, // a mono microphone comes in as two equal channels
     channelCountMode: "explicit",
     processorOptions: { blockSize: session.blockSize },
   });
