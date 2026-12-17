@@ -9,6 +9,7 @@ Checks demos/web/session.py on small untrained models, without a sound card or a
   - the pJ per frame add up to CostMeter.cost() over the same frames, and the stats are JSON
   - without noise there is no voice, noise or SNR; a new noise mix keeps everything lined up
   - a checkpoint that can't run live is refused with the reason
+  - a noise source that runs out is refused with both lengths
 
   .venv/bin/python tests/test_demo_session.py
 """
@@ -215,6 +216,16 @@ def check_refused(tmp: Path) -> None:
         check("stft.causal = false" in str(error), f"a checkpoint that can't run live is refused: {error}")
 
 
+def check_noise_runs_out(tmp: Path) -> None:
+    s = session.Session([saved(tmp, "mlp")[0]], 16000, Reader(np.zeros(1000)))
+    s.process(np.zeros(600))
+    try:
+        s.process(np.zeros(600))
+        check(False, "a noise source that runs out is refused")
+    except ValueError as error:
+        check("400" in str(error) and "600" in str(error), f"a noise source that runs out is refused: {error}")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         check_resampler()
@@ -223,6 +234,7 @@ def main() -> None:
         check_energy(Path(tmp))
         check_new_noise(Path(tmp))
         check_refused(Path(tmp))
+        check_noise_runs_out(Path(tmp))
     if failures:
         print(f"\n{len(failures)} failed")
         sys.exit(1)
