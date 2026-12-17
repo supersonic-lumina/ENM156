@@ -36,7 +36,9 @@ The microphone and the speakers need the sounddevice package (see requirements.t
 """
 import argparse
 import contextlib
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -126,10 +128,23 @@ class BlockTimer:
         return Timing(self.block_seconds, len(times), sum(times), max(times))
 
 
+def for_small_blocks(device: torch.device) -> None:
+    """On the CPU, settings for one tiny block at a time: two threads, since splitting each
+    block over every core makes single blocks late (clicks), worst on laptops with efficiency
+    cores (unless OMP_NUM_THREADS says otherwise), and denormal numbers flushed to zero, which
+    a spiking model's decaying state otherwise reaches in silence, at ~2x the time per block."""
+    if device.type != "cpu":
+        return
+    if "OMP_NUM_THREADS" not in os.environ:
+        torch.set_num_threads(min(2, torch.get_num_threads()))
+    torch.set_flush_denormal(True)
+
+
 def denoise_in_blocks(model: torch.nn.Module, cfg: dict[str, Any], wav: torch.Tensor,
                       device: torch.device) -> tuple[torch.Tensor, Timing]:
     """`wav` through StreamingDenoiser, as live, with the delay taken off again so the
     result lines up with `wav`. Also returns how long the blocks took."""
+    for_small_blocks(device)
     hop, sample_rate = cfg["stft"]["hop"], cfg["data"]["sample_rate"]
     denoiser = StreamingDenoiser(model, cfg, device)
     delay = denoiser.latency - hop  # of process()'s output behind its input
@@ -210,6 +225,7 @@ class Controls:
         self.message = ""  # the answer to the last key, shown in the status line's place for a while
         self.message_until = 0.0
         self.message_is_new = False  # not shown yet: the status line is renewed at once
+        self.overruns = 0  # blocks the sound card dropped because the model wasn't reading in time
         self._send, self._make_default, self._lost = send, make_default, lost
 
     def _switch(self, name: str, action: Callable[[bool], str | None] | None, what: str) -> None:
@@ -246,6 +262,8 @@ class Controls:
             if self.sending and self.default:  # the default can't stay on a microphone that goes away
                 self._switch("default", self._make_default, "default")
             self._switch("sending", self._send, "mic")
+            if not self.sending:  # also when putting the default back failed: it isn't ours any more
+                self.default = False
         elif key == "s":
             if self.sending:
                 self._switch("default", self._make_default, "default")
@@ -310,6 +328,8 @@ def show_status(controls: Controls, timing: Timing) -> None:
     model keeps up or, for a few seconds, the answer to a key (why something couldn't be
     switched). Elsewhere every status is a new line, and an answer is printed once."""
     load = f"load {100 * timing.load:.0f} % of real time, slowest block {1000 * timing.slowest_seconds:.1f} ms"
+    if controls.overruns:
+        load += f", {controls.overruns} microphone overruns (sound lost)"
     if timing.load > 1:
         load = f"TOO SLOW: load {100 * timing.load:.0f} % of real time, the sound breaks up"
     is_new, controls.message_is_new = controls.message_is_new, False
@@ -391,7 +411,9 @@ def live(model: torch.nn.Module, cfg: dict[str, Any], device: torch.device, micr
                          f"{sound_hint()}") from error
 
     def read_block() -> torch.Tensor:
-        samples, _ = stream.read(hop)  # (hop, 1)
+        samples, overflowed = stream.read(hop)  # (hop, 1)
+        if overflowed:  # the sound card had to drop input: the model fell behind
+            controls.overruns += 1
         return torch.from_numpy(samples[:, 0].copy())
 
     def to_frames(block: torch.Tensor) -> Any:
@@ -430,8 +452,16 @@ def live(model: torch.nn.Module, cfg: dict[str, Any], device: torch.device, micr
             virtual.write(block)
 
     controls = Controls(send, make_default, lost=(lambda: virtual.lost) if virtual is not None else None)
+    if virtual is not None:
+        virtual.report = controls.say  # shown in the status, not printed between its rows
+    for_small_blocks(device)
     timing = None
     with contextlib.ExitStack() as stack:
+        # kill (SIGTERM) and a closed terminal (SIGHUP) skip the cleanup below unless they end the
+        # run like Ctrl-C does; else the microphone and the default setting would stay behind
+        for number in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+            if number is not None:
+                stack.callback(signal.signal, number, signal.signal(number, ended_by_signal))
         stack.enter_context(stream)
         if cable is not None:
             stack.enter_context(cable)
@@ -450,9 +480,16 @@ def live(model: torch.nn.Module, cfg: dict[str, Any], device: torch.device, micr
                               sample_rate, send_block)
         except KeyboardInterrupt:
             pass
-    leave_status()
+        finally:
+            leave_status()  # also when a signal ends the run: what follows is printed below the status
+            if virtual is not None:
+                virtual.report = None  # the status is gone: what stop() reports is printed
     if timing is not None:
         print(f"Whole run: {timing.describe()}")
+
+
+def ended_by_signal(number: int, _frame: Any) -> None:
+    raise SystemExit(128 + number)
 
 
 def play(wav: torch.Tensor, sample_rate: int, what: str) -> None:

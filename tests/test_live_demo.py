@@ -37,6 +37,7 @@ import copy
 import io
 import json
 import os
+import signal
 import struct
 import subprocess
 import sys
@@ -285,6 +286,29 @@ def check_keys() -> None:
     controls.handle("s")
     check(not controls.default and "first" in controls.message, "then s asks for the microphone first")
 
+    # second review #6: putting the default back fails while m turns the microphone off
+    controls = live_demo.Controls(send=lambda on: None, make_default=lambda on: None if on else "pw-metadata failed")
+    for key in "msm":
+        controls.handle(key)
+    check(not controls.sending and not controls.default and "[s] default off" in controls.status(),
+          "m off with a failing restore: the status doesn't show the default on for a microphone that is off")
+
+    # second review #8: dropped microphone input is shown with the load
+    controls = live_demo.Controls()
+    controls.overruns = 3
+    shown = io.StringIO()
+    with contextlib.redirect_stdout(shown):
+        live_demo.show_status(controls, live_demo.Timing(0.008, 10, 0.02, 0.003))
+    check("3 microphone overruns" in shown.getvalue(), "the status counts the microphone's overruns")
+
+    # second review #1: kill and a closed terminal end the run like Ctrl-C, so the cleanup runs
+    try:
+        live_demo.ended_by_signal(signal.SIGTERM, None)
+        ended = None
+    except SystemExit as stop:
+        ended = stop.code
+    check(ended == 128 + signal.SIGTERM, "SIGTERM becomes SystemExit, which unwinds the run's cleanup")
+
     failing = live_demo.Controls(send=lambda on: "no PipeWire here")
     failing.handle("m")
     check(not failing.sending and "no PipeWire here" in failing.message, "a switch that fails stays off and says why")
@@ -336,6 +360,16 @@ class FakeProcess:
         return 0
 
 
+def loopback_running(started: list[FakeProcess]) -> bool:
+    return any(process.command[0] == "pw-loopback" and not process.ended for process in started)
+
+
+def visible(dump: list[dict], started: list[FakeProcess]) -> list[dict]:
+    """The graph as PipeWire shows it: our microphone's nodes only while a pw-loopback runs."""
+    ours = lambda item: str(item.get("info", {}).get("props", {}).get("node.name", "")).startswith("enm156_denoised")
+    return [item for item in dump if loopback_running(started) or not ours(item)]
+
+
 def check_virtual_microphone() -> None:
     started: list[FakeProcess] = []
     commands: list[list[str]] = []
@@ -366,7 +400,7 @@ def check_virtual_microphone() -> None:
 
     def run(command: list[str], **_: object) -> subprocess.CompletedProcess:
         commands.append(command)
-        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(dump))
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(visible(dump, started)))
 
     mic = VirtualMicrophone(16000, run=run, popen=popen)
     mic.start()
@@ -511,9 +545,55 @@ def check_virtual_microphone_failures(dump: list[dict], started: list[FakeProces
           "a full pipe drops blocks without waiting, and the stream stays in whole samples")
     mic.stop()
 
-    # review #6: pw-dump fails while start() waits for the microphone
+    # second review #5: two partial writes in a row keep the stream in whole samples
+    mic = VirtualMicrophone(16000, run=run, popen=popen)
+    mic.start()
+    player = started[-1]
+    player.room = 6  # 1.5 samples: half a sample left over
+    mic.write(torch.tensor([0.25, 0.5]))
+    player.room = 5  # the rest of that sample (2 bytes) and 3 of the next: 1 byte still owed
+    mic.write(torch.tensor([0.75, 1.0]))
+    player.room = None
+    mic.write(torch.tensor([-0.25]))
+    check(player.written == struct.pack("<4f", 0.25, 0.5, 0.75, -0.25),
+          "two partial writes in a row: the stream stays in whole samples")
+    mic.stop()
+
+    # second review #2: a second microphone doesn't latch onto the first one
+    first = VirtualMicrophone(16000, run=run, popen=popen)
+    first.start()
+    n_started = len(started)
+    second = VirtualMicrophone(16000, run=run, popen=popen)
+    try:
+        second.start()
+        refusal = ""
+    except RuntimeError as error:
+        refusal = str(error)
+    check("already exists" in refusal and len(started) == n_started and second.loopback is None and first.active,
+          "start: next to a microphone of the same name (another run, or a leftover), it refuses and starts nothing")
+    first.stop()
+
+    # second review #1: a default still naming our microphone (left by a killed run) is removed at start
+    stale = {"props": {"metadata.name": "default"},
+             "metadata": [{"subject": 0, "key": "default.configured.audio.source", "type": "Spa:String:JSON",
+                           "value": {"name": "enm156_denoised"}}]}
+    reports: list[str] = []
+    saved = list(dump)
+    dump[:] = [item for item in dump if item.get("props", {}).get("metadata.name") != "default"] + [stale]
+    before = len(commands)
+    mic = VirtualMicrophone(16000, run=run, popen=popen, report=reports.append)
+    mic.start()
+    mic.set_default(True, settle_seconds=0)
+    check(metadata_since(before)[0] == ["-d", "0", "default.configured.audio.source"] and reports
+          and mic.previous_default is None,
+          "start: a default left on our microphone is removed (and said), and isn't kept as the one to put back")
+    mic.stop()
+    dump[:] = saved
+
+    # review #6: pw-dump fails while start() waits for the microphone (pw-loopback has started)
     for error in (subprocess.TimeoutExpired(["pw-dump"], 10), json.JSONDecodeError("bad", "", 0)):
-        mic = VirtualMicrophone(16000, run=failing(lambda command: command[0] == "pw-dump", error), popen=popen)
+        mic = VirtualMicrophone(16000, run=failing(lambda command: command[0] == "pw-dump" and loopback_running(started),
+                                                   error), popen=popen)
         try:
             mic.start()
             raised = False

@@ -9,6 +9,7 @@ user has installed (--send-to), which needs nothing from this file.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,8 @@ TOOLS = ("pw-loopback", "pw-cat", "pw-dump", "pw-metadata")
 DEFAULT_SOURCE_KEY = "default.configured.audio.source"
 JSON_TYPE = "Spa:String:JSON"  # the type pactl and wpctl give the default settings
 SETTLE_SECONDS = 0.6  # for PipeWire's session manager to move streams after the default changed
+POLL_SECONDS = 0.2  # how often start() looks whether the microphone is there yet
+LEFTOVER_HINT = f"pkill -f 'pw-loopback --name {NODE_NAME}'"
 Run = Callable[..., subprocess.CompletedProcess]
 Popen = Callable[..., subprocess.Popen]
 
@@ -57,6 +60,17 @@ def _as_written(entry: dict[str, Any]) -> list[str]:
     value, kind = entry.get("value"), entry.get("type")
     text = value if isinstance(value, str) else json.dumps(value)  # pw-dump shows JSON values parsed
     return [text, kind] if kind else [text]
+
+
+def _names_ours(entry: dict[str, Any]) -> bool:
+    """Whether a default-microphone setting names our microphone."""
+    value = entry.get("value")
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return False
+    return isinstance(value, dict) and value.get("name") == NODE_NAME
 
 
 def _has_target(graph: list[dict[str, Any]], node: int) -> bool:
@@ -105,8 +119,12 @@ class VirtualMicrophone:
     end of the run): `_io` guards the player's pipe, `_control` keeps start, stop and
     set_default from running at the same time."""
 
-    def __init__(self, sample_rate: int, run: Run = subprocess.run, popen: Popen = subprocess.Popen) -> None:
+    def __init__(self, sample_rate: int, run: Run = subprocess.run, popen: Popen = subprocess.Popen,
+                 report: Callable[[str], None] | None = None) -> None:
+        """report(text) tells the listener about a problem that doesn't stop anything (live_demo.py
+        shows it in the status); None prints it to stderr."""
         self.sample_rate = sample_rate
+        self.report = report
         self.run, self.popen = run, popen
         self.loopback: subprocess.Popen | None = None
         self.player: subprocess.Popen | None = None
@@ -119,12 +137,39 @@ class VirtualMicrophone:
         self._io = threading.Lock()
         self._control = threading.RLock()
 
+    def _dump_text(self) -> str:
+        return self.run(["pw-dump"], capture_output=True, text=True, timeout=10, check=True).stdout
+
     def _dump(self) -> list[dict[str, Any]]:
-        return json.loads(self.run(["pw-dump"], capture_output=True, text=True, timeout=10, check=True).stdout)
+        return json.loads(self._dump_text())
 
     def _exists(self) -> bool:
-        names = [node.get("info", {}).get("props", {}).get("node.name") for node in self._dump()]
-        return f"{NODE_NAME}_sink" in names and NODE_NAME in names
+        """Whether both nodes are there. Looks for their names in pw-dump's text instead of
+        parsing the whole graph (several ms, during which the audio thread can't run)."""
+        text = self._dump_text()
+        return all(re.search(rf'"node\.name":\s*"{name}"', text) for name in (f"{NODE_NAME}_sink", NODE_NAME))
+
+    def _say(self, text: str) -> None:
+        if self.report is not None:
+            self.report(text)
+        else:
+            print(text, file=sys.stderr)
+
+    def _check_graph_before_start(self) -> None:
+        """Refuses to start next to a microphone of the same name (another run, or one left
+        by a run that was killed), which our player could connect to instead of ours. A
+        default that still names our microphone, left by such a run, is removed, so ours
+        doesn't silently become the default when it appears."""
+        graph = self._dump()
+        names = {_props(node).get("node.name") for node in _nodes(graph)}
+        if NODE_NAME in names or f"{NODE_NAME}_sink" in names:
+            raise RuntimeError(f'"{DESCRIPTION}" already exists (another live_demo.py, or one left by a run '
+                               f"that was killed); stop it first, e.g. {LEFTOVER_HINT}")
+        configured = _default_settings(graph).get(DEFAULT_SOURCE_KEY)
+        if configured is not None and _names_ours(configured):
+            self._metadata("-d", "0", DEFAULT_SOURCE_KEY)  # the system chooses the default again
+            self._say(f'The default microphone was still set to "{DESCRIPTION}" from an earlier run; '
+                      "that setting is removed.")
 
     def start(self, wait_seconds: float = 3.0) -> None:
         """Creates the microphone and starts playing into it. Raises RuntimeError if it doesn't
@@ -136,6 +181,7 @@ class VirtualMicrophone:
                 return
             self.stop()  # what is left of a microphone whose player went away
             self.lost = False
+            self._check_graph_before_start()
             self.loopback = self.popen(
                 ["pw-loopback", "--name", NODE_NAME, "--channels", "1", "--channel-map", "[ MONO ]",
                  "--capture-props", sink, "--playback-props", source],
@@ -145,7 +191,7 @@ class VirtualMicrophone:
                 while not self._exists():
                     if time.monotonic() > deadline or self.loopback.poll() is not None:
                         raise RuntimeError("PipeWire didn't create the virtual microphone")
-                    time.sleep(0.1)
+                    time.sleep(POLL_SECONDS)
                 player = self.popen(
                     ["pw-cat", "--playback", "--raw", "--target", f"{NODE_NAME}_sink", "--rate", str(self.sample_rate),
                      "--channels", "1", "--format", "f32", "--latency", "20ms", "-"],
@@ -166,6 +212,7 @@ class VirtualMicrophone:
         with self._io:
             if not self.active or self.player is None or self.player.stdin is None:
                 return
+            missing = len(self._unsent)  # bytes the stream still needs to complete its last sample
             data = self._unsent + data
             try:
                 written = self.player.stdin.write(data)  # None: the pipe is full
@@ -173,7 +220,7 @@ class VirtualMicrophone:
                 self.active, self.lost, gone = False, True, True
             else:
                 if written is not None:  # keep whole samples: the rest of a cut one goes first next time
-                    self._unsent = data[written:written + (-written) % 4]
+                    self._unsent = data[written:written + (missing - written) % 4]
         if gone:
             threading.Thread(target=self._stop_lost, daemon=True).start()  # not on the audio thread: it waits
 
@@ -201,7 +248,9 @@ class VirtualMicrophone:
             graph = self._dump()
             settings = _default_settings(graph)
             configured = settings.get(DEFAULT_SOURCE_KEY)
-            self.previous_default = _as_written(configured) if configured is not None else None
+            # one that names our own microphone (left by an earlier run) isn't a default to put back
+            self.previous_default = (_as_written(configured) if configured is not None and not _names_ours(configured)
+                                     else None)
             current = settings.get("default.audio.source", {}).get("value")
             real = current.get("name") if isinstance(current, dict) else None
             # Our own capture follows the default microphone unless it is told to stay where it is
@@ -256,8 +305,8 @@ class VirtualMicrophone:
                     self._restore_default()
                 except Exception as error:  # noqa: BLE001  the microphone still has to be removed
                     # stopping goes on, so the microphone is still removed, but the listener has to know
-                    print(f"Couldn't put the default microphone back ({error}); "
-                          "choose it again in the sound settings.", file=sys.stderr)
+                    self._say(f"Couldn't put the default microphone back ({error}); "
+                              "choose it again in the sound settings.")
                     self.is_default = False
             for process in processes:
                 if process is None:
