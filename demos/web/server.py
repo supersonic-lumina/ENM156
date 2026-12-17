@@ -9,6 +9,7 @@ import json
 import pickle
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +92,7 @@ class Connection:
         self.rate = 0
         self.blocks = 0
         self.queue: asyncio.Queue[tuple[WSMsgType, Any]] = asyncio.Queue()
+        self.thread = ThreadPoolExecutor(max_workers=1)  # makes the session and runs it
 
     async def handle_queue(self) -> None:
         while True:
@@ -119,7 +121,9 @@ class Connection:
         return text
 
     async def run(self, work: Callable[..., Any], *args: Any) -> Any:
-        return await asyncio.get_running_loop().run_in_executor(None, work, *args)
+        """In this page's own thread: session.py's for_small_blocks() holds only in the
+        thread that made the session, and process() is up to 2x slower elsewhere."""
+        return await asyncio.get_running_loop().run_in_executor(self.thread, work, *args)
 
     def noise(self, link: str | None, sample_rate: int) -> Any:
         return self.make_noise(str(link), sample_rate) if link else None
@@ -194,6 +198,7 @@ def make_app(models: list[Path], make_session: MakeSession, make_noise: MakeNois
                     connection.queue.put_nowait((message.type, message.data))
         finally:
             worker.cancel()
+            connection.thread.shutdown(wait=False, cancel_futures=True)
         return ws
 
     async def index(request: web.Request) -> web.FileResponse:

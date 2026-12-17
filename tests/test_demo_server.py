@@ -9,7 +9,7 @@ without a browser:
     lined up and as long as it, in order, with the session's stats
   - without added noise there is no voice and no noise stream
   - blocks queue behind a slow model and all come back; another page is
-    answered meanwhile
+    answered meanwhile; a session runs in the thread that made it
   - a preview of a mix, a new mix while running, an empty link for no noise,
     and errors for a block before start, an unknown checkpoint, a wrong sample
     rate and a noise link that is refused
@@ -24,6 +24,7 @@ import copy
 import json
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -70,12 +71,15 @@ class StandInSession:
     """#114's Session: voice is the mic, noise comes from the mix, model A
     halves the noisy sound and B negates it; all delayed by LATENCY."""
     slow_seconds = 0.0
+    last: "StandInSession | None" = None  # the session made last, to see its threads
 
     def __init__(self, models: list[Path], sample_rate: int, noise: Any) -> None:
         for path in models:
             if path.name == "centred.pt":  # as load_checkpoint refuses one, with its path
                 raise SystemExit(f"{path} can't run live: it was trained with stft.causal = false")
         self.models = models
+        self.made_in, self.run_in = threading.get_ident(), set()
+        StandInSession.last = self
         self.noise = noise
         self.history = torch.zeros(LATENCY)
         self.frames = 0
@@ -84,6 +88,7 @@ class StandInSession:
         self.noise = noise
 
     def process(self, block: torch.Tensor) -> dict[str, Any]:
+        self.run_in.add(threading.get_ident())
         if len(block) == FAILING:
             raise ValueError(f"a block of {FAILING} samples")
         time.sleep(self.slow_seconds)
@@ -256,6 +261,9 @@ async def check_queue(client: TestClient) -> None:
           f"another page is answered while a slow model runs ({answered:.2f} s)")
     got = [await receive_block(ws) for _ in range(10)]
     StandInSession.slow_seconds = 0.0
+    session = StandInSession.last
+    check(session is not None and session.run_in == {session.made_in},
+          "every block runs in the thread that made the session (for_small_blocks holds only there)")
     check([h["index"] for h, _ in got] == list(range(10)), "no block is dropped when the model falls behind")
     check(got[0][0]["queued"] > 0 and got[-1][0]["queued"] == 0, "each block says how many still wait")
     await other.close()
