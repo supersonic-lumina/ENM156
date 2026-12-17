@@ -4,6 +4,8 @@
 // microphone block as it came in, and the noise preview is white noise at the
 // mix's level.
 
+import { mixDbfs, parseLink } from "./mixlink.js";
+
 export const STREAMS = ["voice", "noise", "noisy", "a", "b"];
 
 export class Session extends EventTarget {
@@ -37,10 +39,10 @@ export class Session extends EventTarget {
     return new Promise((resolve) => this.addEventListener("idle", resolve, { once: true }));
   }
 
-  // A few seconds of the noise mix on its own, with this mix's RMS in dBFS.
-  async preview(link, dbfs) {
+  // A few seconds of the noise mix on its own, at this.sampleRate.
+  async preview(link) {
     const samples = new Float32Array(4 * this.sampleRate);
-    const scale = Math.sqrt(3) * 10 ** (dbfs / 20); // uniform noise in [-1, 1] has an RMS of 1/sqrt(3)
+    const scale = Math.sqrt(3) * 10 ** (mixDbfs(parseLink(link).levels) / 20); // uniform noise in [-1, 1] has an RMS of 1/sqrt(3)
     for (let i = 0; i < samples.length; i++) samples[i] = (2 * Math.random() - 1) * scale;
     return samples;
   }
