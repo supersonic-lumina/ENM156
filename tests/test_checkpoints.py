@@ -7,6 +7,9 @@ they are from:
   - when the last epoch is also kept, model.pt is the same file, not a copy,
     and saving over one of the two names later leaves the other as it was
   - every checkpoint says which epoch and score it holds, and loads as before
+  - test scores (evaluate.py --save-scores) are stored and read back with
+    checkpoint_info, and the rest of the checkpoint stays as it was; an old
+    checkpoint that holds only weights has no info and is refused
 
   .venv/bin/python tests/test_checkpoints.py
 """
@@ -21,7 +24,8 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from denoiser.config import load_config  # noqa: E402
-from denoiser.model import CheckpointSaver, load_checkpoint, make_model, save_checkpoint  # noqa: E402
+from denoiser.model import (CheckpointSaver, checkpoint_info, load_checkpoint, load_for_scores,  # noqa: E402
+                            make_model, save_checkpoint, save_test_scores)
 
 failures = []
 
@@ -81,6 +85,30 @@ def main():
     _, after = None, torch.load(final, map_location="cpu", weights_only=False)["state_dict"]
     check(int(next(iter(after.values())).flatten()[0]) == 3,
           "saving over best.pt later leaves model.pt as it was")
+
+    out, _ = run(cfg, model, 2, [3.0, 3.1])
+    final = out / "model.pt"
+    check("test" not in checkpoint_info(final), "a checkpoint without test scores has no test entry")
+    before = torch.load(final, map_location="cpu", weights_only=True)
+    test = {"scores": {"denoised": {"pesq": 2.5}}, "split": "test", "num_clips": 2}
+    save_test_scores(load_for_scores(final), final, test)
+    after = torch.load(final, map_location="cpu", weights_only=True)
+    check(checkpoint_info(final) == {**before["info"], "test": test},
+          f"test scores are saved and read back, the other info is kept: {checkpoint_info(final)}")
+    same_weights = after["state_dict"].keys() == before["state_dict"].keys() and all(
+        torch.equal(after["state_dict"][name], w) for name, w in before["state_dict"].items())
+    check(same_weights and after["config"] == before["config"], "... and the weights and settings stay as they were")
+    loaded, _ = load_checkpoint(final, cfg, torch.device("cpu"))
+    check(int(next(iter(loaded.state_dict().values())).flatten()[0]) == 2, "... and it loads as before")
+    legacy = out / "legacy.pt"
+    torch.save(model.state_dict(), legacy)
+    check(checkpoint_info(legacy) == {}, "an old checkpoint with only weights has no info")
+    try:
+        load_for_scores(legacy)
+        refused = False
+    except SystemExit:
+        refused = True
+    check(refused, "... and test scores aren't saved into it")
 
     _, held = run(cfg, model, 1, [3.0, 3.1])
     check(held == {"epoch_001.pt": 1, "epoch_002.pt": 2, "model.pt": 2}, f"every epoch kept: {held}")
