@@ -10,8 +10,15 @@ const CEIL_DB = -20;
 const SHOWN = ["noisy", "a", "b"];
 
 // In-place radix-2 FFT; the length is a power of 2.
+const twiddles = new Map(); // length -> [cos, sin] of the angles it needs
+
 function fft(re, im) {
   const n = re.length;
+  if (!twiddles.has(n)) {
+    const angles = Array.from({ length: n / 2 }, (_, k) => (-2 * Math.PI * k) / n);
+    twiddles.set(n, [Float64Array.from(angles, Math.cos), Float64Array.from(angles, Math.sin)]);
+  }
+  const [cos, sin] = twiddles.get(n);
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;
     for (; j & bit; bit >>= 1) j ^= bit;
@@ -22,11 +29,11 @@ function fft(re, im) {
     }
   }
   for (let len = 2; len <= n; len <<= 1) {
-    const angle = (-2 * Math.PI) / len;
+    const step = n / len; // the angle 2πk/len is the table's angle k * step
     for (let i = 0; i < n; i += len) {
       for (let k = 0; k < len / 2; k++) {
-        const wr = Math.cos(angle * k);
-        const wi = Math.sin(angle * k);
+        const wr = cos[k * step];
+        const wi = sin[k * step];
         const a = i + k;
         const b = a + len / 2;
         const xr = re[b] * wr - im[b] * wi;
@@ -57,6 +64,7 @@ class Spectrogram {
   }
 
   clear() {
+    this.pending = new Float32Array(0); // the last take's leftover samples
     this.context.fillStyle = "#fff";
     this.context.fillRect(0, 0, this.canvas.width, this.canvas.height);
   }

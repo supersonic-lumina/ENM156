@@ -11,6 +11,8 @@ import { linkProblem, mixDbfs, parseLink } from "./mixlink.js";
 export const STREAMS = ["voice", "noise", "noisy", "a", "b"];
 const SERVER_STREAMS = { voice: "voice", noise: "noise", noisy: "noisy", A: "a", B: "b" };
 const CONNECT_SECONDS = 3;
+const DEFAULT_RATE = 16000; // config.toml's data.sample_rate: load_checkpoint keeps it for a checkpoint that stores none
+const DEFAULT_HOP = 128; // config.toml's stft.hop, likewise
 const STALL_SECONDS = 10; // finish() gives up when nothing has come back for this long
 
 // A checkpoint the server offers, as the page shows it:
@@ -26,7 +28,8 @@ function pageModel({ name, config, test, live }) {
     type === "snn" ? config.snn?.hidden
     : type === "tcn" ? (config.tcn?.dilations ?? []).map(() => config.tcn.channels)
     : config.model?.hidden;
-  const frameSeconds = sampleRate && config.stft?.hop ? config.stft.hop / sampleRate : null;
+  // No checkpoint in runs/ stores its rate: the server then runs it at config.toml's.
+  const frameSeconds = (config.stft?.hop ?? DEFAULT_HOP) / (sampleRate ?? DEFAULT_RATE);
   return { name, type, hidden: hidden ?? [], sampleRate, frameSeconds, scores: test, live };
 }
 
@@ -41,12 +44,12 @@ function pageModel({ name, config, test, live }) {
 //                parts: { first_layer, spikes, neuron_updates, stft },  pJ that add up to pj, or null
 //                spikes: [12, 3],    spikes per layer, or null if not an SNN
 //                spiked: [[3, 17], [8]] }] }  per layer, the neurons that spiked, or null
-// From #114's stats: { snr, models: [{ frames, pj: [...], spikes: [[...]] | null, load }] },
-// in the order of start(). parts and spiked come from #118's session change
-// (branch feat/118-demo-session-stats), not merged yet; until then they are null.
+// From #114's stats: { snr, models: [{ frames, pj: [...], parts: [...], spikes: [[...]] | null,
+// spiked: [[[...]]] | null, load }] }, in the order of start(); parts and spiked are #132's.
+// models: the take's checkpoints, as { a, b }, for their frame length.
 function pageStats(stats, models) {
   const model = (raw, info) => ({
-    frameSeconds: info?.frameSeconds ?? 0,
+    frameSeconds: info?.frameSeconds ?? DEFAULT_HOP / DEFAULT_RATE,
     realtime: raw.load,
     frames: raw.pj.map((pj, i) => ({
       pj,
@@ -109,6 +112,11 @@ class BaseSession extends EventTarget {
     return { a: find(this.chosen?.a), b: find(this.chosen?.b) };
   }
 
+  // A take keeps the checkpoints it started with, even if the pickers change during it.
+  beginTake() {
+    this.takeModels = this.chosenModels();
+  }
+
   receive(blocks, stats) {
     this.pending = Math.max(0, this.pending - 1);
     this.dispatchEvent(new MessageEvent("stats", { data: stats }));
@@ -165,6 +173,7 @@ class StandInSession extends BaseSession {
 
   // Refuses a link as the server would, with an error of the same shape.
   start() {
+    this.beginTake();
     const problem = linkProblem(this.link);
     this.refused = Boolean(problem);
     if (problem) this.error({ to: "start", message: problem });
@@ -180,7 +189,7 @@ class StandInSession extends BaseSession {
   send(block) {
     if (this.refused) return;
     this.pending++;
-    const { a, b } = this.chosenModels();
+    const { a, b } = this.takeModels;
     const stats = { snr: null, models: { a: standInStats(block, this.sampleRate, a), b: standInStats(block, this.sampleRate, b) } };
     setTimeout(() => this.receive(STREAMS.map(() => block), stats), 0);
   }
@@ -222,6 +231,7 @@ class ServerSession extends BaseSession {
   // session would still be there to run them, under the new models' names.
   start() {
     this.started = this.refused = this.gaveUp = false;
+    this.beginTake();
     this.waiting = [];
     this.startLink = this.link;
     this.json({ type: "start", models: [this.chosen?.a, this.chosen?.b], sample_rate: this.sampleRate, noise: this.link });
@@ -290,7 +300,7 @@ class ServerSession extends BaseSession {
       const byName = Object.fromEntries(
         header.streams.map((name, i) => [SERVER_STREAMS[name], samples.slice(i * n, (i + 1) * n)]),
       );
-      this.receive(STREAMS.map((name) => byName[name] ?? new Float32Array(n)), pageStats(header.stats, this.chosenModels()));
+      this.receive(STREAMS.map((name) => byName[name] ?? new Float32Array(n)), pageStats(header.stats, this.takeModels));
     }
   }
 }

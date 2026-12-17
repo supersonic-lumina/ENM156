@@ -1,5 +1,6 @@
 // The SNN's spikes: a raster of which neurons spiked in each frame (one pixel
-// column per frame, layers stacked), and spikes per second.
+// column per frame, layers stacked), and spikes per second. A pixel holds
+// several neurons, so it is shaded by the share of them that spiked.
 
 export const COLOURS = { a: "#257de0", b: "#f47230" }; // models A and B, in every chart
 
@@ -23,13 +24,16 @@ class Raster {
 
   add({ frames, frameSeconds }) {
     if (!frames.length) return;
-    const snn = frames[0].spikes !== null;
+    // Only a spiking network spikes: with snn.spiking = false the counts are activations, not spikes.
+    const snn = frames[0].spiked !== null;
     this.box.hidden = !snn;
     if (!snn) return;
     this.canvas.hidden = !frames[0].spiked; // the session may give only the counts
-    const name = this.session.chosen?.[this.slot];
-    const hidden = this.session.models.find((m) => m.name === name)?.hidden ?? frames[0].spikes.map(() => 1);
+    const take = this.session.takeModels?.[this.slot]?.hidden;
+    const hidden = take?.length === frames[0].spikes.length ? take : frames[0].spikes.map(() => 1);
     const neurons = hidden.reduce((a, b) => a + b, 0);
+    const perPixel = Math.max(1, neurons / this.canvas.height);
+    const counts = new Float32Array(this.canvas.height);
     const { width, height } = this.canvas;
     for (const { spikes, spiked } of frames) {
       const count = spikes.reduce((sum, n) => sum + n, 0);
@@ -40,11 +44,18 @@ class Raster {
       this.context.fillStyle = "#fff";
       this.context.fillRect(width - 1, 0, 1, height);
       this.context.fillStyle = COLOURS[this.slot];
+      counts.fill(0);
       let offset = 0;
       spiked.forEach((layer, l) => {
-        for (const i of layer) this.context.fillRect(width - 1, Math.floor(((offset + i) / neurons) * height), 1, 1);
+        for (const i of layer) counts[Math.min(height - 1, Math.floor(((offset + i) / neurons) * height))]++;
         offset += hidden[l];
       });
+      counts.forEach((n, y) => {
+        if (!n) return;
+        this.context.globalAlpha = Math.min(1, n / perPixel);
+        this.context.fillRect(width - 1, y, 1, 1);
+      });
+      this.context.globalAlpha = 1;
     }
     let seconds = this.recent.reduce((sum, [, s]) => sum + s, 0);
     while (seconds > 1) seconds -= this.recent.shift()[1];
