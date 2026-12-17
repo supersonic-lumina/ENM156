@@ -2,7 +2,7 @@
 // and what the energy goes to. Every number is the session's, added up.
 
 import { take } from "./listen.js";
-import { COLOURS } from "./spikes.js";
+import { colour, theme } from "./theme.js";
 
 const SLOTS = ["a", "b"];
 const PARTS = {
@@ -105,8 +105,8 @@ function drawPower() {
   const y = (uw) => top + (1 - uw / highest) * (height - top - bottom);
 
   g.font = "12px system-ui, sans-serif";
-  g.fillStyle = "#666";
-  g.strokeStyle = "#e5e5e5";
+  g.fillStyle = colour("muted");
+  g.strokeStyle = colour("grid");
   g.lineWidth = 1;
   for (let i = 0; i <= 3; i++) {
     const uw = (highest / 3) * i;
@@ -120,7 +120,7 @@ function drawPower() {
 
   SLOTS.forEach((slot, s) => {
     if (!points.length) return;
-    g.strokeStyle = COLOURS[slot];
+    g.strokeStyle = colour(`model-${slot}`);
     g.lineWidth = 2;
     g.beginPath();
     points.forEach(([t, ...uw], i) => (i ? g.lineTo(x(t), y(uw[s])) : g.moveTo(x(t), y(uw[s]))));
@@ -129,7 +129,7 @@ function drawPower() {
     const label = slot.toUpperCase();
     // Cleared behind, so the page background shows and no grid line crosses the label.
     g.clearRect(x(t) + 2, y(uw[s]) - 8, g.measureText(label).width + 4, 15);
-    g.fillStyle = "#191919";
+    g.fillStyle = colour("fg");
     g.fillText(label, x(t) + 4, y(uw[s]) + 4);
   });
 }
@@ -138,5 +138,6 @@ export function setupEnergy(session, onReset) {
   reset();
   session.addEventListener("stats", ({ data }) => add(data));
   onReset(reset);
+  theme.addEventListener("change", show);
   return show; // to call when the take ends
 }

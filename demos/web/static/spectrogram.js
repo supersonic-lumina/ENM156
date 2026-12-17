@@ -2,6 +2,7 @@
 // the blocks the page already plays.
 
 import { STREAMS } from "./server.js";
+import { rgb, theme } from "./theme.js";
 
 const SIZE = 1024; // FFT length; a column every SIZE / 2 samples
 const TOP_HZ = 8000; // the models' band at 16 kHz
@@ -42,11 +43,7 @@ function fft(re, im) {
 
 const hann = Float32Array.from({ length: SIZE }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / SIZE));
 
-// One hue, light to dark: white for silence, dark blue for loud.
-function colour(v) {
-  return [255 - 244 * v, 255 - 197 * v, 255 - 138 * v];
-}
-
+// Keeps the last canvas-width columns, so it can redraw in new colours.
 class Spectrogram {
   constructor(canvas, sampleRate) {
     this.canvas = canvas;
@@ -57,8 +54,8 @@ class Spectrogram {
   }
 
   clear() {
-    this.context.fillStyle = "#fff";
-    this.context.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    this.columns = []; // per column, a level from 0 to 1 per pixel row
+    this.draw();
   }
 
   push(samples) {
@@ -68,6 +65,7 @@ class Spectrogram {
     let at = 0;
     for (; at + SIZE <= joined.length; at += SIZE / 2) this.column(joined.subarray(at, at + SIZE));
     this.pending = joined.slice(at);
+    this.draw();
   }
 
   column(samples) {
@@ -75,15 +73,31 @@ class Spectrogram {
     const im = new Float32Array(SIZE);
     fft(re, im);
     const { width, height } = this.canvas;
-    this.context.drawImage(this.canvas, -1, 0);
-    const pixels = this.context.createImageData(1, height);
+    const levels = new Float32Array(height);
     for (let y = 0; y < height; y++) {
       const bin = Math.floor(((height - 1 - y) / height) * this.bins);
       const db = 10 * Math.log10((re[bin] ** 2 + im[bin] ** 2) / (SIZE / 4) ** 2 + 1e-20);
-      const v = Math.max(0, Math.min(1, (db - FLOOR_DB) / (CEIL_DB - FLOOR_DB)));
-      pixels.data.set([...colour(v), 255], 4 * y);
+      levels[y] = Math.max(0, Math.min(1, (db - FLOOR_DB) / (CEIL_DB - FLOOR_DB)));
     }
-    this.context.putImageData(pixels, width - 1, 0);
+    this.columns.push(levels);
+    if (this.columns.length > width) this.columns.shift();
+  }
+
+  // One hue: the background for quiet, --spec-loud for loud.
+  draw() {
+    const { width, height } = this.canvas;
+    const [quiet, loud] = [rgb("bg"), rgb("spec-loud")];
+    const pixels = this.context.createImageData(width, height);
+    const left = width - this.columns.length;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const v = x < left ? 0 : this.columns[x - left][y];
+        const at = 4 * (y * width + x);
+        for (let k = 0; k < 3; k++) pixels.data[at + k] = quiet[k] + (loud[k] - quiet[k]) * v;
+        pixels.data[at + 3] = 255;
+      }
+    }
+    this.context.putImageData(pixels, 0, 0);
   }
 }
 
@@ -93,4 +107,5 @@ export function setupSpectrograms(session, onReset) {
     SHOWN.forEach((name, i) => spectrograms[i].push(data[STREAMS.indexOf(name)]));
   });
   onReset(() => spectrograms.forEach((s) => s.clear()));
+  theme.addEventListener("change", () => spectrograms.forEach((s) => s.draw()));
 }
