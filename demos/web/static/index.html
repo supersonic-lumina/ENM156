@@ -4,13 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SNN denoiser demo</title>
+  <script>
+    // The theme before the page draws, so it doesn't flash the other one: the saved
+    // choice, or else the system's setting (theme.js keeps it up to date).
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem("theme") ?? "";
+    } catch {} // site data blocked: the system's setting
+    if (!document.documentElement.dataset.theme) {
+      document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+  </script>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="main.js"></script>
 </head>
 <body>
   <header>
     <h1>SNN denoiser demo</h1>
-    <button id="theme-switch" type="button"></button>
+    <button id="theme-switch" type="button">Light or dark</button>
   </header>
 
   <section id="setup">

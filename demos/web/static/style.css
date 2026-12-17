@@ -11,28 +11,12 @@
   --clip: #b00020;
   --error: #b00020;
   --model-a: #257de0;
-  --model-b: #f47230;
+  --model-b: #e8641f; /* 3.3:1 on white, the least a chart's marks need */
   --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0h8L4 5z' fill='%23191919'/%3E%3C/svg%3E");
 }
 
-/* Dark mode: the system's setting, unless the switch chose one (data-theme). */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #191919;
-    --fg: #efefef;
-    --muted: #9c9c9c;
-    --line: #4d4d4d;
-    --grid: #555555;
-    --meter: #43a047;
-    --clip: #ef5350;
-    --error: #ff6b6b;
-    --model-a: #338ced;
-    --model-b: #e76624;
-      --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0h8L4 5z' fill='%23efefef'/%3E%3C/svg%3E");
-  }
-}
-
+/* Dark mode. data-theme is set before the page draws, by the script at the top of
+   index.html: the saved choice, or else the system's setting. */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #191919;
@@ -51,6 +35,11 @@
 * {
   border-radius: 0;
   box-shadow: none;
+}
+
+::selection {
+  background: var(--fg);
+  color: var(--bg);
 }
 
 body {
@@ -171,6 +160,7 @@ input[type="range"] {
 
 input[type="range"]::-webkit-slider-runnable-track {
   height: 0.3rem;
+  border-radius: 0; /* "*" doesn't reach pseudo-elements */
   border: 1px solid var(--fg);
   background: var(--bg);
 }
@@ -182,16 +172,19 @@ input[type="range"]::-webkit-slider-thumb {
   margin-top: -0.35rem;
   background: var(--fg);
   border: none;
+  border-radius: 0;
 }
 
 input[type="range"]::-moz-range-track {
   height: 0.3rem;
+  border-radius: 0;
   border: 1px solid var(--fg);
   background: var(--bg);
 }
 
 input[type="range"]::-moz-range-progress {
   height: 0.3rem;
+  border-radius: 0;
   background: var(--fg);
 }
 
@@ -200,6 +193,7 @@ input[type="range"]::-moz-range-thumb {
   height: 1rem;
   background: var(--fg);
   border: none;
+  border-radius: 0; /* Firefox's own is 0.5em */
 }
 
 :focus-visible {
@@ -262,7 +256,7 @@ fieldset {
 
 #sliders label {
   display: grid;
-  grid-template-columns: 4rem 15rem 7rem;
+  grid-template-columns: 4rem minmax(0, 15rem) 7rem; /* the slider shrinks on a narrow screen */
   align-items: center;
   gap: 1rem;
 }
