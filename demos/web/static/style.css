@@ -83,3 +83,13 @@ body {
   align-items: center;
   margin-bottom: 1rem;
 }
+
+figure {
+  margin: 0.5rem 0;
+}
+
+canvas {
+  display: block;
+  max-width: 100%;
+  border: 1px solid #ccc;
+}

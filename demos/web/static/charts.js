@@ -1,0 +1,15 @@
+// The charts the audience watches: they start over with each take.
+
+import { listening, take } from "./listen.js";
+import { setupSpectrograms } from "./spectrogram.js";
+
+export function setupCharts(session) {
+  const resets = [];
+  const onReset = (reset) => resets.push(reset);
+  listening.addEventListener("state", () => {
+    if (take.state === "recording") resets.forEach((reset) => reset());
+  });
+  setupSpectrograms(session, onReset);
+  document.getElementById("stand-in").hidden = !session.standIn;
+  document.getElementById("charts").hidden = false;
+}
