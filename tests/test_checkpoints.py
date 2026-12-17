@@ -10,6 +10,9 @@ they are from:
   - test scores (evaluate.py --save-scores) are stored and read back with
     checkpoint_info, and the rest of the checkpoint stays as it was; an old
     checkpoint that holds only weights has no info and is refused
+  - a checkpoint saved again during the evaluation is kept, not replaced; a
+    failed save leaves the file as it was and no temporary file; scores stored
+    through a symlink go into the file it points to
 
   .venv/bin/python tests/test_checkpoints.py
 """
@@ -25,9 +28,15 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from denoiser.config import load_config  # noqa: E402
 from denoiser.model import (CheckpointSaver, checkpoint_info, load_checkpoint, load_for_scores,  # noqa: E402
-                            make_model, save_checkpoint, save_test_scores)
+                            make_model, save_checkpoint, save_test_scores, write_checkpoint)
 
 failures = []
+
+
+class Unwritable:
+    """Fails while it is being saved, like a full disk."""
+    def __reduce__(self):
+        raise OSError("disk full")
 
 
 def check(ok, what):
@@ -90,16 +99,43 @@ def main():
     final = out / "model.pt"
     check("test" not in checkpoint_info(final), "a checkpoint without test scores has no test entry")
     before = torch.load(final, map_location="cpu", weights_only=True)
+    read = load_for_scores(final)
+    load_checkpoint(final, cfg, torch.device("cpu"), checkpoint=read.checkpoint)  # as evaluate.py does
     test = {"scores": {"denoised": {"pesq": 2.5}}, "split": "test", "num_clips": 2}
-    save_test_scores(load_for_scores(final), final, test)
+    saved = save_test_scores(read, test)
     after = torch.load(final, map_location="cpu", weights_only=True)
-    check(checkpoint_info(final) == {**before["info"], "test": test},
+    check(saved and checkpoint_info(final) == {**before["info"], "test": test},
           f"test scores are saved and read back, the other info is kept: {checkpoint_info(final)}")
     same_weights = after["state_dict"].keys() == before["state_dict"].keys() and all(
         torch.equal(after["state_dict"][name], w) for name, w in before["state_dict"].items())
     check(same_weights and after["config"] == before["config"], "... and the weights and settings stay as they were")
     loaded, _ = load_checkpoint(final, cfg, torch.device("cpu"))
     check(int(next(iter(loaded.state_dict().values())).flatten()[0]) == 2, "... and it loads as before")
+    check(not list(out.glob("*.tmp")), "... and no temporary file is left")
+
+    read = load_for_scores(final)
+    with torch.no_grad():
+        for p in model.parameters():
+            p.fill_(7)
+    save_checkpoint(model, cfg, final, epoch=7)
+    check(not save_test_scores(read, test) and checkpoint_info(final) == {"epoch": 7},
+          "a checkpoint saved again during the evaluation is kept, and the scores aren't stored in it")
+    try:
+        write_checkpoint({"info": Unwritable()}, final)
+        failed = False
+    except OSError:
+        failed = True
+    check(failed and checkpoint_info(final) == {"epoch": 7} and not list(out.glob("*.tmp")),
+          "a failed save leaves the checkpoint as it was, and no temporary file")
+    link = out / "link.pt"
+    try:
+        link.symlink_to(final)
+    except OSError:  # Windows without the right to make symlinks
+        print("skipped: scores stored through a symlink (can't make one here)")
+    else:
+        check(save_test_scores(load_for_scores(link), test) and link.is_symlink()
+              and checkpoint_info(final) == {"epoch": 7, "test": test},
+              "scores stored through a symlink go into the file it points to, and the link stays")
     legacy = out / "legacy.pt"
     torch.save(model.state_dict(), legacy)
     check(checkpoint_info(legacy) == {}, "an old checkpoint with only weights has no info")

@@ -39,7 +39,7 @@ from pystoi import stoi
 from denoiser.config import UNCHECKED, add_config_args, get_device, load_config, resolve_path
 from denoiser.data import load_pairs, split_files
 from denoiser.metrics import composite
-from denoiser.model import describe_model, load_checkpoint, load_for_scores, save_test_scores
+from denoiser.model import ReadCheckpoint, describe_model, load_checkpoint, load_for_scores, save_test_scores
 from denoiser.pipeline import denoise
 from denoiser.snn.stats import CostMeter, cost_lines
 
@@ -269,6 +269,19 @@ def print_results(results: dict[str, Scores]) -> None:
         print(f"{kind:14s}" + "".join(f"{m[name]:8.3f}" for name in METRICS))
 
 
+def store_scores(read: ReadCheckpoint, test: dict) -> None:
+    """Stores the scores in the checkpoint, after they're printed, so a failed
+    save loses nothing; says so when it fails or the file changed meanwhile."""
+    try:
+        saved = save_test_scores(read, test)
+    except OSError as e:
+        raise SystemExit(f"Couldn't store the scores in {read.path}: {e}")
+    if not saved:
+        raise SystemExit(f"{read.path} changed during the evaluation (a newer model saved to it?), "
+                         "so the scores weren't stored in it")
+    print(f"Stored the scores in {read.path}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -290,11 +303,12 @@ def main() -> None:
     if args.save_scores and (args.split != "test" or not args.model):
         ap.error("--save-scores needs --model and --split test")
     cfg = load_config(args.set)
+    read = load_for_scores(args.model) if args.save_scores else None  # the model scored is the one stored
 
     if args.model:
         device = get_device(cfg)
-        checkpoint = load_for_scores(args.model) if args.save_scores else None
-        model, model_cfg = load_checkpoint(args.model, cfg, device, checked=UNCHECKED not in args.set)
+        model, model_cfg = load_checkpoint(args.model, cfg, device, checked=UNCHECKED not in args.set,
+                                           checkpoint=read.checkpoint if read else None)
         print(f"Evaluating {args.model} on up to {args.num_clips} {args.split} clips"
               + (f", each {args.every}th" if args.every > 1 else "") + "...")
         print(f"  {describe_model(model_cfg)}")
@@ -309,11 +323,8 @@ def main() -> None:
                                         args.workers)
         if len(fixed) > len(cached):
             save_cache(key, fixed, cache)
-        if checkpoint is not None:
-            save_test_scores(checkpoint, args.model, {
-                "scores": results, "split": args.split, "num_clips": args.num_clips, "clips": len(fixed),
-                "every": args.every, "data": [f"{f.parent.name}/{f.name}" for f in files]})
-            print(f"Saved the scores in {args.model}")
+        test = {"scores": results, "split": args.split, "num_clips": args.num_clips, "clips": len(fixed),
+                "every": args.every, "data": [f"{f.parent.name}/{f.name}" for f in files]}
         lines = cost_lines(meter.cost(model_cfg), model_cfg)
         width = max(len(label) for label, _ in lines)
         for label, text in lines:
@@ -323,6 +334,8 @@ def main() -> None:
         print(f"Evaluating samples in {samples_dir}...")
         results = evaluate_triples(load_samples_dir(samples_dir), workers=args.workers)
     print_results(results)
+    if read:
+        store_scores(read, test)
 
 
 if __name__ == "__main__":

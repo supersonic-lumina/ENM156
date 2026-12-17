@@ -7,6 +7,7 @@ from typing import Any
 import os
 import shutil
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 import torch
@@ -109,21 +110,49 @@ def checkpoint_info(path: str | Path) -> dict[str, Any]:
     return checkpoint.get("info", {}) if "state_dict" in checkpoint else {}
 
 
-def load_for_scores(path: str | Path) -> dict[str, Any]:
-    """The checkpoint at `path` as it is on disk, for save_test_scores. Read it
-    before the evaluation, so the scores go with the model that was scored even
-    if the file is replaced meanwhile. Stops for an old checkpoint that holds
-    only weights: it has no place for them."""
-    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+@dataclass(frozen=True)
+class ReadCheckpoint:
+    """A checkpoint as load_for_scores read it, to build the model from
+    (load_checkpoint's `checkpoint`) and to write back with save_test_scores."""
+    path: Path  # the file itself: a symlink is followed
+    checkpoint: dict[str, Any]
+    stamp: tuple[int, int, int]  # the file's inode, mtime and size when it was read
+
+
+def file_stamp(stat: os.stat_result) -> tuple[int, int, int]:
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+def load_for_scores(path: str | Path) -> ReadCheckpoint:
+    """Reads the checkpoint at `path` once, for the evaluation and for
+    save_test_scores, so the scores are stored with the weights that were
+    scored. Stops for an old checkpoint that holds only weights (it has no
+    place for them), and for a folder it can't write in, before the evaluation
+    rather than after it."""
+    path = Path(path).resolve()
+    with open(path, "rb") as f:
+        stamp = file_stamp(os.fstat(f.fileno()))
+        checkpoint = torch.load(f, map_location="cpu", weights_only=True)
     if "state_dict" not in checkpoint:
         raise SystemExit(f"{path} holds only weights (an old checkpoint): it can't store test scores")
-    return checkpoint
+    if not os.access(path.parent, os.W_OK):
+        raise SystemExit(f"Can't write in {path.parent}, so the test scores can't be stored there")
+    return ReadCheckpoint(path, checkpoint, stamp)
 
 
-def save_test_scores(checkpoint: dict[str, Any], path: str | Path, test: dict[str, Any]) -> None:
-    """Writes `checkpoint` (from load_for_scores) to `path` with info["test"] = test.
-    Everything else in it stays as it was."""
-    write_checkpoint({**checkpoint, "info": {**checkpoint.get("info", {}), "test": test}}, path)
+def save_test_scores(read: ReadCheckpoint, test: dict[str, Any]) -> bool:
+    """Writes the checkpoint `read` back with info["test"] = test; everything
+    else in it stays as it was. Writes nothing and returns False if the file
+    has changed since it was read (e.g. a training run saved a newer model to
+    it), so a newer checkpoint is never replaced by the older one."""
+    try:
+        changed = file_stamp(os.stat(read.path)) != read.stamp
+    except FileNotFoundError:
+        changed = True
+    if changed:
+        return False
+    write_checkpoint({**read.checkpoint, "info": {**read.checkpoint.get("info", {}), "test": test}}, read.path)
+    return True
 
 
 class CheckpointSaver:
@@ -274,7 +303,8 @@ class LrSchedule:
 
 
 def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
-                    checked: bool = True, adopt_rate: bool = False) -> tuple[torch.nn.Module, dict[str, Any]]:
+                    checked: bool = True, adopt_rate: bool = False,
+                    checkpoint: dict[str, Any] | None = None) -> tuple[torch.nn.Module, dict[str, Any]]:
     """Rebuilds the model from a checkpoint. Its stored settings replace the
     stft/model settings of cfg; returns (model, cfg used). Stops if a stored
     setting has a value SETTINGS doesn't allow. With checked=False
@@ -283,8 +313,13 @@ def load_checkpoint(path: str | Path, cfg: dict[str, Any], device: torch.device,
     Stops if the checkpoint was trained at another sample rate than cfg's, since
     the caller reads its audio at cfg's rate; with adopt_rate=True cfg takes the
     checkpoint's rate instead (for a caller that reads its audio after loading).
-    Older checkpoints don't store the rate and keep cfg's."""
-    checkpoint = torch.load(path, map_location=device, weights_only=True)
+    Older checkpoints don't store the rate and keep cfg's. `checkpoint`: the
+    file's contents, if they were read already (left unchanged); `path` then
+    only names it in messages."""
+    if checkpoint is None:
+        checkpoint = torch.load(path, map_location=device, weights_only=True)
+    else:
+        checkpoint = copy.deepcopy(checkpoint)  # the settings below are changed in place
     cfg = copy.deepcopy(cfg)
     if "state_dict" in checkpoint:
         stored = checkpoint["config"]
