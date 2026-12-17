@@ -42,7 +42,6 @@ function add(stats) {
   }
   points.push([models.a.seconds, power(models.a), power(models.b)]);
   while (points.length && points[0][0] < models.a.seconds - CHART_SECONDS) points.shift();
-  $("session-snr").textContent = Number.isFinite(stats.snr) ? `SNR ${stats.snr.toFixed(1)} dB` : "";
   show();
 }
 
