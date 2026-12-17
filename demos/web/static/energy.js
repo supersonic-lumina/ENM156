@@ -97,7 +97,7 @@ function drawPower() {
   const canvas = $("power-chart");
   const g = canvas.getContext("2d");
   const { width, height } = canvas;
-  const [left, right, top, bottom] = [56, 24, 8, 20];
+  const [left, right, top, bottom] = [72, 24, 8, 20];
   g.clearRect(0, 0, width, height);
   const highest = Math.max(1, ...points.flatMap(([, a, b]) => [a, b])) * 1.1;
   const end = Math.max(CHART_SECONDS, models.a.seconds);
@@ -111,8 +111,8 @@ function drawPower() {
   for (let i = 0; i <= 3; i++) {
     const uw = (highest / 3) * i;
     g.beginPath();
-    g.moveTo(left, y(uw));
-    g.lineTo(width - right, y(uw));
+    g.moveTo(left, Math.round(y(uw)) + 0.5); // on a pixel centre, so the line is 1 px and crisp
+    g.lineTo(width - right, Math.round(y(uw)) + 0.5);
     g.stroke();
     g.fillText(`${round(uw)} µW`, 4, y(uw) + 4);
   }
