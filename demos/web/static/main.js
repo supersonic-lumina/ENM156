@@ -87,16 +87,25 @@ async function useMic(deviceId) {
 
 // Level meter: the peak of each animation frame, falling back slowly.
 function startMeter() {
-  const analyser = mic.context.createAnalyser();
-  analyser.fftSize = 2048;
-  mic.input.connect(analyser);
-  const samples = new Float32Array(analyser.fftSize);
+  // One analyser per channel: an AnalyserNode down-mixes stereo to (L+R)/2, so a
+  // signal on one channel only would read 6 dB low and never show clipping.
+  const splitter = mic.context.createChannelSplitter(2);
+  mic.input.connect(splitter);
+  const analysers = [0, 1].map((channel) => {
+    const analyser = mic.context.createAnalyser();
+    analyser.fftSize = 2048;
+    splitter.connect(analyser, channel);
+    return analyser;
+  });
+  const samples = new Float32Array(2048);
   let shown = 0;
 
   function draw() {
-    analyser.getFloatTimeDomainData(samples);
     let peak = 0;
-    for (const s of samples) peak = Math.max(peak, Math.abs(s));
+    for (const analyser of analysers) {
+      analyser.getFloatTimeDomainData(samples);
+      for (const s of samples) peak = Math.max(peak, Math.abs(s));
+    }
     shown = Math.max(peak, shown * 0.95);
     const db = 20 * Math.log10(shown);
     const percent = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
