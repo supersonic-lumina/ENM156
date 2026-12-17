@@ -126,8 +126,11 @@ function drawPower() {
     points.forEach(([t, ...uw], i) => (i ? g.lineTo(x(t), y(uw[s])) : g.moveTo(x(t), y(uw[s]))));
     g.stroke();
     const [t, ...uw] = points[points.length - 1];
+    const label = slot.toUpperCase();
+    // Cleared behind, so the page background shows and no grid line crosses the label.
+    g.clearRect(x(t) + 2, y(uw[s]) - 8, g.measureText(label).width + 4, 15);
     g.fillStyle = "#191919";
-    g.fillText(slot.toUpperCase(), x(t) + 4, y(uw[s]) + 4);
+    g.fillText(label, x(t) + 4, y(uw[s]) + 4);
   });
 }
 
