@@ -7,8 +7,17 @@ back what the page plays and draws (#107).
 PYTHONPATH=src .venv/bin/python demos/web/server.py --models runs
 ```
 
-then open http://localhost:8000. `--host 0.0.0.0` makes it reachable from
-outside the machine, which Docker needs. `--port` changes the port.
+then open http://localhost:8000. `--models` takes one or more folders. It
+listens on 127.0.0.1, port 8000; `--host 0.0.0.0` makes it reachable from
+outside the machine, which Docker needs, and `--port` changes the port.
+
+With Docker, the image passes `--models /app/default-models /models --host 0.0.0.0`:
+
+```
+docker run -p 127.0.0.1:8000:8000 -v ./models:/models ghcr.io/supersonic-lumina/enm156-demo
+```
+
+`./models` is a folder of your own checkpoints, and can be left out.
 
 ## Messages
 
@@ -26,13 +35,16 @@ and the server catches up after the recording stops.
 
 ```json
 {"type": "hello",
- "models": [{"name": "snn/best.pt", "config": {...}, "info": {...}, "test": {...}, "live": null}],
- "sources": [...]}
+ "models": [{"name": "runs/snn/best.pt", "config": {...}, "info": {...}, "test": {"PESQ": 2.5, ...}, "live": null}],
+ "sources": {"rain": [0, 100], ...}}
 ```
 
-- `name`: the checkpoint's path under `--models`
+- `name`: the checkpoint's path, starting with its `--models` folder, so two
+  files with the same name in different folders don't clash
 - `config`, `info`: as stored in the checkpoint
-- `test`: its test scores (`info["test"]`), or `null` if it has none
+- `test`: one number per metric for the denoised output
+  (`info["test"]["scores"]["denoised"]`, stored by `evaluate.py --save-scores`),
+  or `null` if it has none
 - `live`: why it can't run live, or `null` if it can
 - `sources`: `SOURCES` from `noise.py`, the noise sources with their level ranges
 
@@ -61,13 +73,13 @@ and the server catches up after the recording stops.
 `started`, once the models of `start` are loaded:
 
 ```json
-{"type": "started", "models": ["snn/best.pt", "tcn/best.pt"]}
+{"type": "started", "models": ["runs/snn/best.pt", "runs/tcn/best.pt"]}
 ```
 
 `error`, when a message can't be done; the session goes on as before:
 
 ```json
-{"type": "error", "message": "snn/x.pt can't run live: it was trained with stft.causal = false, ..."}
+{"type": "error", "message": "runs/snn/x.pt can't run live: it was trained with stft.causal = false, ..."}
 ```
 
 ### Page to server
@@ -75,12 +87,13 @@ and the server catches up after the recording stops.
 `start` starts a new session. Blocks before the first `start` give an error.
 
 ```json
-{"type": "start", "models": ["snn/best.pt", "tcn/best.pt"], "sample_rate": 48000, "noise": "rain=40&fan=20&seed=8f3a"}
+{"type": "start", "models": ["runs/snn/best.pt", "runs/tcn/best.pt"], "sample_rate": 48000, "noise": "rain=40&fan=20&seed=8f3a"}
 ```
 
-`noise` is a link from `noise.py`, or `null` to use the microphone as it is.
+`noise` is a link from `noise.py`. An empty link (or `null`) adds no noise:
+the microphone is used as it is. A link `noise.py` refuses gives an `error`.
 
-`noise` changes the mix while the models keep running (`null` for none):
+`noise` changes the mix while the models keep running (empty for none):
 
 ```json
 {"type": "noise", "noise": "rain=60&seed=8f3a"}
