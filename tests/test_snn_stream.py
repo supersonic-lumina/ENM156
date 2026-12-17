@@ -1,10 +1,10 @@
 """
 Checks the spiking network like tests/test_stream.py checks the others:
 live (streamed) denoising gives the same audio as the whole recording at
-once, the output never depends on later input, and running a clip frame by
-frame with step() equals forward(), and CostMeter counts the same spikes and
-cost streamed as offline (tests issue #108). Also that a checkpoint rebuilds the
-same network. Untrained model and random audio, so no dataset is needed.
+once, the output never depends on later input, running a clip frame by frame
+with step() equals forward(), and CostMeter counts the same spikes and cost
+streamed as offline. Also that a checkpoint rebuilds the same network.
+Untrained model and random audio, so no dataset is needed.
 
   .venv/bin/python tests/test_snn_stream.py
 """
