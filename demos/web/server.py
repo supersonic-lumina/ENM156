@@ -28,12 +28,18 @@ def why_not_live(cfg: dict[str, Any]) -> str | None:
     return reason(cfg)
 
 
-def list_checkpoints(folder: Path) -> list[dict[str, Any]]:
-    """Every checkpoint under `folder` with its stored settings and info, read
+def test_scores(info: dict[str, Any]) -> dict[str, float] | None:
+    """The denoised output's score per metric that evaluate.py --save-scores stored (#110), or None."""
+    return info.get("test", {}).get("scores", {}).get("denoised")
+
+
+def list_checkpoints(folders: list[Path]) -> list[dict[str, Any]]:
+    """Every checkpoint under `folders` with its stored settings and info, read
     without building the model. Files that aren't checkpoints with settings
     are left out with a warning."""
     found = []
-    for path in sorted(folder.rglob("*.pt")):
+    paths = [path for folder in dict.fromkeys(folders) for path in sorted(folder.rglob("*.pt"))]
+    for path in paths:
         try:
             checkpoint = torch.load(path, map_location="cpu", weights_only=True)
         except (OSError, RuntimeError, EOFError, pickle.UnpicklingError) as error:
@@ -43,8 +49,8 @@ def list_checkpoints(folder: Path) -> list[dict[str, Any]]:
             print(f"Warning, {path} left out: it stores no settings", file=sys.stderr)
             continue
         cfg, info = checkpoint["config"], checkpoint.get("info", {})
-        found.append({"name": path.relative_to(folder).as_posix(), "path": path, "config": cfg, "info": info,
-                      "test": info.get("test"), "live": why_not_live(cfg)})
+        found.append({"name": path.as_posix(), "path": path, "config": cfg, "info": info,
+                      "test": test_scores(info), "live": why_not_live(cfg)})
     return found
 
 
@@ -83,7 +89,7 @@ class Connection:
         return await asyncio.get_running_loop().run_in_executor(None, work, *args)
 
     def noise(self, link: str | None, sample_rate: int) -> Any:
-        return None if link is None else self.make_noise(str(link), sample_rate)
+        return self.make_noise(str(link), sample_rate) if link else None
 
     async def command(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
@@ -105,7 +111,10 @@ class Connection:
         elif kind == "preview":
             rate = sample_rate(message["sample_rate"])
             seconds = min(float(message.get("seconds", 3)), MAX_PREVIEW_SECONDS)
-            samples = await self.run(self.make_noise(str(message["noise"]), rate).read, round(seconds * rate))
+            noise = self.noise(message.get("noise"), rate)
+            if noise is None:
+                raise ValueError("an empty noise link has nothing to preview")
+            samples = await self.run(noise.read, round(seconds * rate))
             audio = np.asarray(samples, dtype="<f4")
             await self.ws.send_str(to_json({"type": "preview", "samples": len(audio)}))
             await self.ws.send_bytes(audio.tobytes())
@@ -134,8 +143,8 @@ def sample_rate(value: Any) -> int:
     return rate
 
 
-def make_app(models: Path, make_session: MakeSession, make_noise: MakeNoise, sources: Any) -> web.Application:
-    """The page from static/, the checkpoints under `models`, and a WebSocket at /ws."""
+def make_app(models: list[Path], make_session: MakeSession, make_noise: MakeNoise, sources: Any) -> web.Application:
+    """The page from static/, the checkpoints under the `models` folders, and a WebSocket at /ws."""
     listed = list_checkpoints(models)
     paths = {entry["name"]: entry["path"] for entry in listed}
     hello = to_json({"type": "hello", "sources": sources,
@@ -168,7 +177,8 @@ def make_app(models: Path, make_session: MakeSession, make_noise: MakeNoise, sou
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--models", type=Path, default=Path("runs"), help="folder with the checkpoints to offer")
+    parser.add_argument("--models", type=Path, nargs="+", default=[Path("runs")],
+                        help="one or more folders with the checkpoints to offer")
     parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to be reachable from outside (Docker)")
     parser.add_argument("--port", type=int, default=8000)
     return parser.parse_args(argv)
@@ -176,8 +186,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    if not args.models.is_dir():
-        raise SystemExit(f"{args.models} is not a folder")
+    if missing := [str(folder) for folder in args.models if not folder.is_dir()]:
+        raise SystemExit(f"not a folder: {', '.join(missing)}")
     from noise import SOURCES, NoiseMix
     from session import Session
     web.run_app(make_app(args.models, Session, NoiseMix.from_link, SOURCES), host=args.host, port=args.port)

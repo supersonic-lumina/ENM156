@@ -1,15 +1,16 @@
 """
 Checks demos/web/server.py with a stand-in session that has #114's interface,
 without a browser:
-  - the checkpoint list: each checkpoint's settings and info, its test scores
-    or none, why it can't run live; other files left out
+  - the checkpoint list from two folders: each checkpoint's folder, settings
+    and info, its test scores or none, why it can't run live; other files left out
   - a client sends blocks of any length and gets each back with its streams
     lined up and as long as it, in order, with the session's stats
   - without added noise there is no voice and no noise stream
   - blocks queue behind a slow model and all come back; another page is
     answered meanwhile
-  - a preview of a mix, a new mix while running, and errors for a block before
-    start, an unknown checkpoint and a wrong sample rate
+  - a preview of a mix, a new mix while running, an empty link for no noise,
+    and errors for a block before start, an unknown checkpoint, a wrong sample
+    rate and a noise link that is refused
   - the page is served from static/, and the server listens on 127.0.0.1 unless told otherwise
 
   .venv/bin/python tests/test_demo_server.py
@@ -37,6 +38,7 @@ from denoiser.model import make_model, save_checkpoint  # noqa: E402
 SMALL = {"stft": {"n_fft": 128, "hop": 64, "long_factor": 0, "causal": True},
          "model": {"type": "mlp", "hidden": [16], "output": "mask", "filterbank": ""}}
 LATENCY = 100  # samples the stand-in session delays everything by
+PLAIN = SCORED = ""  # checkpoint names as the list gives them, set in check_server
 failures: list[str] = []
 
 
@@ -47,10 +49,13 @@ def check(ok: bool, what: str) -> None:
 
 
 class StandInNoise:
-    """NoiseMix.from_link(link, sample_rate): a constant level read from the link."""
+    """NoiseMix.from_link(link, sample_rate): a constant level read from a link like hum=0.25."""
 
     def __init__(self, link: str, sample_rate: int) -> None:
-        self.level = float(link.split("=")[1])
+        name, _, level = link.partition("=")
+        if name != "hum":
+            raise ValueError(f"there is no noise source {name!r}")
+        self.level = float(level)
 
     def read(self, n: int) -> np.ndarray:
         return np.full(n, self.level, dtype=np.float32)
@@ -82,12 +87,14 @@ class StandInSession:
                 "stats": {"frames": self.frames, "pj": [1.5, 2.5], "snr": None}}
 
 
-def write_checkpoints(folder: Path) -> None:
+def write_checkpoints(folder: Path, other: Path) -> None:
     cfg = merge(copy.deepcopy(load_config()), copy.deepcopy(SMALL))
     model = make_model(cfg)
     save_checkpoint(model, cfg, folder / "plain.pt", epoch=3)
+    save_checkpoint(model, cfg, other / "plain.pt", epoch=4)
     (folder / "scored").mkdir()
-    save_checkpoint(model, cfg, folder / "scored" / "best.pt", epoch=5, test={"PESQ": 2.5, "split": "test"})
+    test = {"scores": {"noisy": {"PESQ": 1.5}, "denoised": {"PESQ": 2.5, "STOI": 0.9}}, "split": "test"}
+    save_checkpoint(model, cfg, folder / "scored" / "best.pt", epoch=5, test=test)
     cfg["stft"]["causal"] = False
     save_checkpoint(model, cfg, folder / "centred.pt", epoch=1)
     (folder / "broken.pt").write_bytes(b"not a checkpoint")
@@ -105,18 +112,20 @@ async def receive_block(ws: Any) -> tuple[dict[str, Any], dict[str, np.ndarray]]
     return header, {name: data[i * n:(i + 1) * n] for i, name in enumerate(header["streams"])}
 
 
-async def check_checkpoint_list(client: TestClient) -> None:
+async def check_checkpoint_list(client: TestClient, folder: Path, other: Path) -> None:
     ws = await client.ws_connect("/ws")
     hello = await receive_json(ws)
     models = {entry["name"]: entry for entry in hello["models"]}
-    check(sorted(models) == ["centred.pt", "plain.pt", "scored/best.pt"],
-          f"the list has the checkpoints and leaves out other files: {sorted(models)}")
-    check(models["plain.pt"]["config"]["model"]["hidden"] == [16] and models["plain.pt"]["info"] == {"epoch": 3},
+    names = [f"{folder.as_posix()}/{name}" for name in ["centred.pt", "plain.pt", "scored/best.pt"]]
+    check(list(models) == [*names, f"{other.as_posix()}/plain.pt"],
+          f"the list has the checkpoints of both folders, named with their folder, and leaves out other files: "
+          f"{list(models)}")
+    plain, scored, centred = (models[name] for name in names[1:] + names[:1])
+    check(plain["config"]["model"]["hidden"] == [16] and plain["info"] == {"epoch": 3},
           "each checkpoint comes with its stored settings and info")
-    check(models["scored/best.pt"]["test"] == {"PESQ": 2.5, "split": "test"} and models["plain.pt"]["test"] is None,
-          "test scores are shown where the checkpoint has them, none otherwise")
-    check(models["plain.pt"]["live"] is None and "causal" in (models["centred.pt"]["live"] or ""),
-          "a checkpoint that can't run live says why")
+    check(scored["test"] == {"PESQ": 2.5, "STOI": 0.9} and plain["test"] is None,
+          "the denoised test scores are shown where the checkpoint has them, none otherwise")
+    check(plain["live"] is None and "causal" in (centred["live"] or ""), "a checkpoint that can't run live says why")
     check(hello["sources"] == [{"name": "hum", "levels": [0, 100]}], "the noise sources come with the list")
     await ws.close()
 
@@ -124,10 +133,10 @@ async def check_checkpoint_list(client: TestClient) -> None:
 async def check_blocks(client: TestClient) -> None:
     ws = await client.ws_connect("/ws")
     await receive_json(ws)
-    await ws.send_json({"type": "start", "models": ["plain.pt", "scored/best.pt"], "sample_rate": 48000,
+    await ws.send_json({"type": "start", "models": [PLAIN, SCORED], "sample_rate": 48000,
                         "noise": "hum=0.25"})
     started = await receive_json(ws)
-    check(started == {"type": "started", "models": ["plain.pt", "scored/best.pt"]}, f"start answers: {started}")
+    check(started == {"type": "started", "models": [PLAIN, SCORED]}, f"start answers: {started}")
     mic = torch.linspace(-1, 1, 1000)
     sizes = [300, 1, 450, 249]
     for block in mic.split(sizes):
@@ -150,13 +159,17 @@ async def check_blocks(client: TestClient) -> None:
     await ws.send_bytes(np.zeros(10, dtype="<f4").tobytes())
     _, streams = await receive_block(ws)
     check(np.allclose(streams["noise"], 0.5), "a new mix applies to the blocks after it")
+    await ws.send_json({"type": "noise", "noise": ""})
+    await ws.send_bytes(np.zeros(10, dtype="<f4").tobytes())
+    header, _ = await receive_block(ws)
+    check(header["streams"] == ["noisy", "A", "B"], "an empty link takes the noise away while running")
 
-    await ws.send_json({"type": "start", "models": ["plain.pt", "plain.pt"], "sample_rate": 44100, "noise": None})
+    await ws.send_json({"type": "start", "models": [PLAIN, PLAIN], "sample_rate": 44100, "noise": ""})
     await receive_json(ws)
     await ws.send_bytes(np.ones(64, dtype="<f4").tobytes())
     header, _ = await receive_block(ws)
     check(header["streams"] == ["noisy", "A", "B"] and header["index"] == 0,
-          "without added noise there is no voice and no noise, and a new start counts from 0")
+          "starting with an empty link gives no voice and no noise, and a new start counts from 0")
 
     await ws.send_json({"type": "preview", "noise": "hum=0.125", "sample_rate": 16000, "seconds": 2})
     preview = await receive_json(ws)
@@ -171,15 +184,22 @@ async def check_errors(client: TestClient) -> None:
     await receive_json(ws)
     await ws.send_bytes(np.zeros(10, dtype="<f4").tobytes())
     early = await receive_json(ws)
-    await ws.send_json({"type": "start", "models": ["plain.pt", "../plain.pt"], "sample_rate": 48000, "noise": None})
+    await ws.send_json({"type": "start", "models": [PLAIN, "../plain.pt"], "sample_rate": 48000, "noise": None})
     unknown = await receive_json(ws)
-    await ws.send_json({"type": "start", "models": ["plain.pt", "plain.pt"], "sample_rate": 0, "noise": None})
+    await ws.send_json({"type": "start", "models": [PLAIN, PLAIN], "sample_rate": 0, "noise": None})
     rate = await receive_json(ws)
+    await ws.send_json({"type": "start", "models": [PLAIN, PLAIN], "sample_rate": 48000, "noise": "rain=x"})
+    refused = await receive_json(ws)
+    await ws.send_json({"type": "preview", "noise": "", "sample_rate": 48000})
+    empty_preview = await receive_json(ws)
     check(early["type"] == "error" and "start" in early["message"], f"a block before start is an error: {early}")
     check(unknown["type"] == "error" and "../plain.pt" in unknown["message"],
           f"a checkpoint that isn't in the list is refused: {unknown}")
     check(rate["type"] == "error" and "sample rate" in rate["message"], f"a wrong sample rate is refused: {rate}")
-    await ws.send_json({"type": "start", "models": ["plain.pt", "plain.pt"], "sample_rate": 48000, "noise": None})
+    check(refused["type"] == "error" and "'rain'" in refused["message"],
+          f"a noise link the mix refuses comes back as an error: {refused}")
+    check(empty_preview["type"] == "error", f"an empty link has nothing to preview: {empty_preview}")
+    await ws.send_json({"type": "start", "models": [PLAIN, PLAIN], "sample_rate": 48000, "noise": None})
     check((await receive_json(ws))["type"] == "started", "the connection goes on after an error")
     await ws.close()
 
@@ -187,7 +207,7 @@ async def check_errors(client: TestClient) -> None:
 async def check_queue(client: TestClient) -> None:
     ws = await client.ws_connect("/ws")
     await receive_json(ws)
-    await ws.send_json({"type": "start", "models": ["plain.pt", "plain.pt"], "sample_rate": 48000, "noise": None})
+    await ws.send_json({"type": "start", "models": [PLAIN, PLAIN], "sample_rate": 48000, "noise": None})
     await receive_json(ws)
     StandInSession.slow_seconds = 0.05
     for _ in range(10):
@@ -206,15 +226,17 @@ async def check_queue(client: TestClient) -> None:
     await ws.close()
 
 
-async def check_server(models: Path, static: Path) -> None:
+async def check_server(folder: Path, other: Path, static: Path) -> None:
+    global PLAIN, SCORED
+    PLAIN, SCORED = f"{folder.as_posix()}/plain.pt", f"{folder.as_posix()}/scored/best.pt"
     server.STATIC = static
-    app = server.make_app(models, StandInSession, StandInNoise, [{"name": "hum", "levels": [0, 100]}])
+    app = server.make_app([folder, other, folder], StandInSession, StandInNoise, [{"name": "hum", "levels": [0, 100]}])
     async with TestClient(TestServer(app)) as client:
         page = await client.get("/")
         check(page.status == 200 and "demo page" in await page.text(), "the page is served at /")
         script = await client.get("/app.js")
         check(script.status == 200, "the page's other files are served too")
-        await check_checkpoint_list(client)
+        await check_checkpoint_list(client, folder, other)
         await check_blocks(client)
         await check_errors(client)
         await check_queue(client)
@@ -224,17 +246,19 @@ def check_arguments() -> None:
     args = server.parse_args(["--models", "runs"])
     check(args.host == "127.0.0.1" and args.port == 8000, "it listens on 127.0.0.1:8000 by default")
     check(server.parse_args(["--host", "0.0.0.0"]).host == "0.0.0.0", "--host changes where it listens")
+    folders = server.parse_args(["--models", "/app/default-models", "/models"]).models
+    check(folders == [Path("/app/default-models"), Path("/models")], "--models takes more than one folder")
 
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        models, static = Path(tmp) / "models", Path(tmp) / "static"
-        models.mkdir()
-        static.mkdir()
+        folder, other, static = Path(tmp) / "models", Path(tmp) / "other", Path(tmp) / "static"
+        for made in (folder, other, static):
+            made.mkdir()
         (static / "index.html").write_text("<p>demo page</p>")
         (static / "app.js").write_text("")
-        write_checkpoints(models)
-        asyncio.run(check_server(models, static))
+        write_checkpoints(folder, other)
+        asyncio.run(check_server(folder, other, static))
     check_arguments()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
