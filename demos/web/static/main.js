@@ -129,13 +129,21 @@ if (reason) {
 } else {
   // Permission comes first, since the browser hides microphone names until then.
   $("mic-allow").addEventListener("click", async () => {
-    if (!(await useMic())) return;
+    $("mic-allow").disabled = true; // one permission request at a time
+    const opened = await useMic();
+    $("mic-allow").disabled = false;
+    if (!opened) return;
     $("mic-allow").hidden = true;
     $("mic-controls").hidden = false;
     startMeter();
   });
   $("mic-select").addEventListener("change", (e) => useMic(e.target.value));
-  navigator.mediaDevices.addEventListener("devicechange", () => {
-    if (mic.track) fillMicList();
+  navigator.mediaDevices.addEventListener("devicechange", async () => {
+    if (!mic.track) return;
+    if (lostDeviceId && (await listMics()).some((m) => m.deviceId === lostDeviceId)) {
+      useMic(lostDeviceId); // the unplugged microphone is back
+      return;
+    }
+    fillMicList();
   });
 }
