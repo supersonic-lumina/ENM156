@@ -23,14 +23,19 @@ class Raster {
 
   add({ frames, frameSeconds }) {
     if (!frames.length) return;
-    const snn = Boolean(frames[0].spiked);
+    const snn = frames[0].spikes !== null;
     this.box.hidden = !snn;
     if (!snn) return;
+    this.canvas.hidden = !frames[0].spiked; // the session may give only the counts
     const name = this.session.chosen?.[this.slot];
-    const hidden = this.session.models.find((m) => m.name === name)?.hidden ?? frames[0].spiked.map(() => 1);
+    const hidden = this.session.models.find((m) => m.name === name)?.hidden ?? frames[0].spikes.map(() => 1);
     const neurons = hidden.reduce((a, b) => a + b, 0);
     const { width, height } = this.canvas;
-    for (const { spiked } of frames) {
+    for (const { spikes, spiked } of frames) {
+      const count = spikes.reduce((sum, n) => sum + n, 0);
+      this.total += count;
+      this.recent.push([count, frameSeconds]);
+      if (!spiked) continue;
       this.context.drawImage(this.canvas, -1, 0);
       this.context.fillStyle = "#fff";
       this.context.fillRect(width - 1, 0, 1, height);
@@ -40,9 +45,6 @@ class Raster {
         for (const i of layer) this.context.fillRect(width - 1, Math.floor(((offset + i) / neurons) * height), 1, 1);
         offset += hidden[l];
       });
-      const count = spiked.reduce((sum, layer) => sum + layer.length, 0);
-      this.total += count;
-      this.recent.push([count, frameSeconds]);
     }
     let seconds = this.recent.reduce((sum, [, s]) => sum + s, 0);
     while (seconds > 1) seconds -= this.recent.shift()[1];

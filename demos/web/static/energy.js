@@ -32,11 +32,11 @@ function add(stats) {
     const { frames, frameSeconds, realtime } = stats.models[slot];
     for (const frame of frames) {
       model.pj += frame.pj;
-      for (const [part, pj] of Object.entries(frame.parts)) model.parts[part] = (model.parts[part] ?? 0) + pj;
+      for (const [part, pj] of Object.entries(frame.parts ?? {})) model.parts[part] = (model.parts[part] ?? 0) + pj;
       model.recent.push([frame.pj, frameSeconds]);
     }
     model.seconds += frames.length * frameSeconds;
-    model.realtime = realtime;
+    if (realtime !== null) model.realtime = realtime;
     let seconds = model.recent.reduce((sum, [, s]) => sum + s, 0);
     while (seconds > 1) seconds -= model.recent.shift()[1];
   }
@@ -78,6 +78,11 @@ function showParts() {
         const { pj, parts } = models[slot];
         const share = pj ? (parts[part] ?? 0) / pj : 0;
         const cell = document.createElement("td");
+        if (pj && !Object.keys(parts).length) {
+          cell.textContent = "not given";
+          row.append(cell);
+          continue;
+        }
         cell.innerHTML = `<span class="bar" style="width:${share * 6}rem;background:${COLOURS[slot]}"></span>`;
         cell.append(`${round((parts[part] ?? 0) * 1e-6)} µJ, ${Math.round(share * 100)} %`);
         row.append(cell);
