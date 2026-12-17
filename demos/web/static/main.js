@@ -142,18 +142,22 @@ if (reason) {
     $("mic-allow").hidden = true;
     $("mic-controls").hidden = false;
     startMeter();
-    const session = await connect(mic.context.sampleRate);
-    await setupListening(session, () => useMic($("mic-select").value));
-    setupMixer(session);
-    setupModels(session);
+    try {
+      const session = await connect(mic.context.sampleRate);
+      await setupListening(session, () => useMic($("mic-select").value));
+      setupMixer(session);
+      setupModels(session);
+    } catch (err) {
+      showError(`The demo could not start: ${err.message}`);
+    }
   });
   $("mic-select").addEventListener("change", (e) => useMic(e.target.value));
   navigator.mediaDevices.addEventListener("devicechange", async () => {
-    if (!mic.track) return;
+    if (!mic.context) return; // before permission
     if (lostDeviceId && (await listMics()).some((m) => m.deviceId === lostDeviceId)) {
       useMic(lostDeviceId); // the unplugged microphone is back
       return;
     }
-    fillMicList();
+    fillMicList(); // also while the microphone is off after a take
   });
 }
