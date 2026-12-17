@@ -33,3 +33,14 @@ export function parseLink(link) {
   }
   return parsed;
 }
+
+// Why noise.py would refuse this link, or null. "" is no noise.
+export function linkProblem(link) {
+  for (const part of link.split("&").filter(Boolean)) {
+    const [key, value] = part.split("=");
+    const fine =
+      key === "seed" ? /^[0-9a-f]{1,16}$/i.test(value) : key in SOURCES && /^\d+$/.test(value) && Number(value) <= SOURCES[key];
+    if (!fine) return `"${part}" in the noise settings isn't name=level or seed=hex`;
+  }
+  return null;
+}

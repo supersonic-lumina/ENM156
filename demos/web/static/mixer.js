@@ -40,6 +40,9 @@ export function setupMixer(serverSession) {
     sliders.append(label);
   }
   document.getElementById("random-mix").addEventListener("click", randomMix);
+  session.addEventListener("error", ({ data }) => {
+    if (data.to === "noise" || data.to === "preview") showNoiseError(data.message);
+  });
   document.getElementById("add-noise").addEventListener("change", (e) => setAddNoise(e.target.checked));
   listening.addEventListener("micblock", ({ data }) => measureVoice(data));
 
@@ -88,7 +91,13 @@ function randomMix() {
   changed();
 }
 
+function showNoiseError(text) {
+  document.getElementById("noise-error").textContent = text;
+  document.getElementById("noise-error").hidden = !text;
+}
+
 function changed() {
+  showNoiseError("");
   for (const label of document.querySelectorAll("#sliders label")) {
     const name = label.querySelector("span").textContent;
     label.querySelector("input").value = levels[name];

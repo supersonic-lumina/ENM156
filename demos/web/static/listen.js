@@ -63,6 +63,12 @@ export async function setupListening(serverSession, reopen) {
     radio.checked = radio.value === chosen;
     radio.addEventListener("change", () => choose(radio.value));
   }
+  // A refused start or block shows by Record; a refused start ends the take.
+  session.addEventListener("error", ({ data }) => {
+    if (data.to !== "start" && data.to !== "block") return;
+    showRecordError(data.message);
+    if (data.to === "start" && take.state === "recording") stop();
+  });
   recordButton = document.getElementById("record");
   recordButton.addEventListener("click", () => (take.state === "recording" ? stop() : record()));
   document.getElementById("listen").hidden = false;
@@ -93,6 +99,11 @@ function setState(state) {
   listening.dispatchEvent(new Event("state"));
 }
 
+function showRecordError(text) {
+  document.getElementById("record-error").textContent = text;
+  document.getElementById("record-error").hidden = !text;
+}
+
 function showTime() {
   const seconds = Math.floor(take.sent / mic.context.sampleRate);
   document.getElementById("take-time").textContent = `${seconds} s of ${MAX_SECONDS} s`;
@@ -101,12 +112,13 @@ function showTime() {
 async function record() {
   if (!mic.track && !(await reopenMic())) return;
   player.port.postMessage({ clear: true });
-  session.start();
+  showRecordError("");
   take.blocks = STREAMS.map(() => []);
   take.sent = 0;
   take.mixChanged = false;
   showTime();
   setState("recording");
+  session.start();
 }
 
 // Ends the take: the microphone goes off, and once the server has sent the

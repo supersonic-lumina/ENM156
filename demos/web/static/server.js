@@ -5,7 +5,7 @@
 // stand-in runs in the page instead: every stream is the microphone block as
 // it came in, and the noise preview is white noise at the mix's level.
 
-import { mixDbfs, parseLink } from "./mixlink.js";
+import { linkProblem, mixDbfs, parseLink } from "./mixlink.js";
 
 export const STREAMS = ["voice", "noise", "noisy", "a", "b"];
 const SERVER_STREAMS = { voice: "voice", noise: "noise", noisy: "noisy", A: "a", B: "b" };
@@ -32,7 +32,8 @@ const STAND_IN_MODELS = [
 ];
 
 // What both kinds of session share. Events: "blocks" (one Float32Array per
-// stream, in STREAMS order) and "error" (a message for the page to show).
+// stream, in STREAMS order) and "error" ({ to, message }: what failed, as in
+// #116's error message, and why).
 class BaseSession extends EventTarget {
   constructor(sampleRate) {
     super();
@@ -40,6 +41,7 @@ class BaseSession extends EventTarget {
     this.blockSize = 2048;
     this.pending = 0; // blocks sent that haven't come back
     this.link = "";
+    this.previews = []; // resolve functions of the previews asked for, oldest first
   }
 
   // Which checkpoints run as models A and B, by name, from the next start().
@@ -51,6 +53,17 @@ class BaseSession extends EventTarget {
     this.pending = Math.max(0, this.pending - 1);
     this.dispatchEvent(new MessageEvent("blocks", { data: blocks }));
     if (this.pending === 0) this.dispatchEvent(new Event("idle"));
+  }
+
+  // An error as #116 sends it: { to, index, message }. A refused block counts
+  // as come back; a refused preview resolves with null.
+  error({ to, message }) {
+    if (to === "preview") this.previews.shift()?.(null);
+    if (to === "block") {
+      this.pending = Math.max(0, this.pending - 1);
+      if (this.pending === 0) this.dispatchEvent(new Event("idle"));
+    }
+    this.dispatchEvent(new MessageEvent("error", { data: { to, message } }));
   }
 
   // Resolves once every block sent has come back.
@@ -68,11 +81,17 @@ class StandInSession extends BaseSession {
     this.sources = null; // mixlink.js's own list
   }
 
-  start() {}
+  // Refuses a link as the server would, with an error of the same shape.
+  start() {
+    const problem = linkProblem(this.link);
+    if (problem) this.error({ to: "start", message: problem });
+  }
 
   // Noise settings as in the link, or "" for none.
   setNoise(link) {
     this.link = link;
+    const problem = linkProblem(link);
+    if (problem) this.error({ to: "noise", message: problem });
   }
 
   send(block) {
@@ -80,8 +99,13 @@ class StandInSession extends BaseSession {
     setTimeout(() => this.receive(STREAMS.map(() => block)), 0);
   }
 
-  // A few seconds of the noise mix on its own, at this.sampleRate.
+  // A few seconds of the noise mix on its own, at this.sampleRate, or null.
   async preview(link) {
+    const problem = linkProblem(link) ?? (link ? null : "an empty noise link has nothing to preview");
+    if (problem) {
+      this.error({ to: "preview", message: problem });
+      return null;
+    }
     const samples = new Float32Array(4 * this.sampleRate);
     const scale = Math.sqrt(3) * 10 ** (mixDbfs(parseLink(link).levels) / 20); // uniform noise in [-1, 1] has an RMS of 1/sqrt(3)
     for (let i = 0; i < samples.length; i++) samples[i] = (2 * Math.random() - 1) * scale;
@@ -98,9 +122,8 @@ class ServerSession extends BaseSession {
     this.models = hello.models.map(pageModel);
     this.sources = Object.fromEntries(Object.entries(hello.sources).map(([name, [, highest]]) => [name, highest]));
     this.header = null; // the text message that the next binary one belongs to
-    this.previews = []; // resolve functions of the previews asked for, oldest first
     socket.onmessage = ({ data }) => (typeof data === "string" ? this.text(JSON.parse(data)) : this.binary(data));
-    socket.onclose = () => this.fail("The connection to the server closed. Reload the page.");
+    socket.onclose = () => this.closed();
   }
 
   json(message) {
@@ -131,17 +154,16 @@ class ServerSession extends BaseSession {
   }
 
   text(message) {
-    if (message.type === "error") this.fail(message.message);
+    if (message.type === "error") this.error(message);
     if (message.type === "block" || message.type === "preview") this.header = message;
   }
 
-  // An error can't be traced to the message that caused it, so the take stops
-  // waiting for blocks and every preview asked for gives up.
-  fail(text) {
-    this.dispatchEvent(new MessageEvent("error", { data: text }));
+  // Nothing more will come: the take stops waiting and the previews give up.
+  closed() {
     this.previews.splice(0).forEach((resolve) => resolve(null));
     this.pending = 0;
     this.dispatchEvent(new Event("idle"));
+    this.dispatchEvent(new MessageEvent("error", { data: { to: null, message: "The connection to the server closed. Reload the page." } }));
   }
 
   binary(data) {
