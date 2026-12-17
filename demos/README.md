@@ -19,4 +19,11 @@
 docker run -p 127.0.0.1:8000:8000 -v ./models:/models ghcr.io/supersonic-lumina/enm156-demo
 ```
 
-`./models` is a folder of your own checkpoints to choose from. Then open http://localhost:8000. [web/README.md](web/README.md) explains the page and the options.
+`./models` is a folder of your own checkpoints, and can be left out. Then open http://localhost:8000. [web/README.md](web/README.md) explains the page and the options.
+
+The image also has two default checkpoints. To set them once they're picked (#110):
+
+1. Upload both checkpoints to a GitHub release with the tag `demo-models`.
+2. Run `sha256sum <file>` for each, and put the two lines it prints in [web/default-models.sha256](web/default-models.sha256).
+
+The image downloads them when it's built and checks each against its SHA-256. A mismatch stops the build. Until the list has a line, the image has no defaults.
