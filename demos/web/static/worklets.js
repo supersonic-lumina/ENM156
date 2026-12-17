@@ -4,7 +4,8 @@
 class Capture extends AudioWorkletProcessor {
   constructor(options) {
     super();
-    this.block = new Float32Array(options.processorOptions.blockSize);
+    this.size = options.processorOptions.blockSize;
+    this.block = new Float32Array(this.size);
     this.filled = 0;
   }
 
@@ -13,9 +14,9 @@ class Capture extends AudioWorkletProcessor {
     if (!input) return true;
     for (const sample of input) {
       this.block[this.filled++] = sample;
-      if (this.filled === this.block.length) {
+      if (this.filled === this.size) {
         this.port.postMessage(this.block, [this.block.buffer]);
-        this.block = new Float32Array(this.block.length);
+        this.block = new Float32Array(this.size); // the posted block's buffer is detached
         this.filled = 0;
       }
     }
