@@ -47,15 +47,36 @@ function showProcessing() {
   $("processing").classList.toggle("error", on.length + unknown.length > 0);
 }
 
+// The device whose track ended (unplugged), to reopen when it comes back.
+let lostDeviceId = null;
+
 async function useMic(deviceId) {
   try {
     if (!(await openMic(deviceId))) return false; // a later choice replaced this one
     showError("");
   } catch (err) {
-    showError(errorText(err));
+    if (mic.track?.readyState === "live") {
+      // The previous microphone is still open: show it as chosen again.
+      await fillMicList();
+      showError(
+        err.name === "NotAllowedError"
+          ? "Access to that microphone was refused. The previous one is still in use."
+          : `${errorText(err)} The previous microphone is still in use.`,
+      );
+    } else {
+      showError(errorText(err));
+    }
     return false;
   }
-  mic.track.addEventListener("ended", () => showError("The microphone stopped. Choose it again or plug it back in."));
+  const track = mic.track;
+  const openedId = track.getSettings().deviceId;
+  lostDeviceId = null;
+  track.addEventListener("ended", () => {
+    if (mic.track !== track) return; // an older microphone, no longer the chosen one
+    lostDeviceId = openedId;
+    showError("The microphone stopped. Choose it again or plug it back in.");
+    fillMicList();
+  });
   showProcessing();
   await fillMicList();
   return true;
