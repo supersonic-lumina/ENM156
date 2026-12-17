@@ -1,0 +1,96 @@
+# Browser demo
+
+The page records the microphone, the server runs two models on it and sends
+back what the page plays and draws (#107).
+
+```
+PYTHONPATH=src .venv/bin/python demos/web/server.py --models runs
+```
+
+then open http://localhost:8000. `--host 0.0.0.0` makes it reachable from
+outside the machine, which Docker needs. `--port` changes the port.
+
+## Messages
+
+The page opens a WebSocket at `/ws`; each page gets its own session. Text
+messages are JSON objects with a `type`. Audio goes as binary messages of
+float32 samples, little-endian, mono, at the page's sample rate.
+
+The server handles the page's messages one at a time, in the order they came.
+Blocks queue instead of being dropped: a slow model only delays its output,
+and the server catches up after the recording stops.
+
+### Server to page
+
+`hello`, right after connecting:
+
+```json
+{"type": "hello",
+ "models": [{"name": "snn/best.pt", "config": {...}, "info": {...}, "test": {...}, "live": null}],
+ "sources": [...]}
+```
+
+- `name`: the checkpoint's path under `--models`
+- `config`, `info`: as stored in the checkpoint
+- `test`: its test scores (`info["test"]`), or `null` if it has none
+- `live`: why it can't run live, or `null` if it can
+- `sources`: `SOURCES` from `noise.py`, the noise sources with their level ranges
+
+`block`, for each microphone block, followed by one binary message:
+
+```json
+{"type": "block", "index": 0, "samples": 2048, "streams": ["voice", "noise", "noisy", "A", "B"],
+ "stats": {...}, "queued": 0}
+```
+
+- `index`: which microphone block since `start`, counting from 0
+- `streams`: the order of the streams in the binary message, each `samples`
+  long and lined up. `A` and `B` are the models in the order of `start`.
+  Without added noise there is no `voice` and no `noise`
+- `stats`: the session's statistics (spikes, pJ per frame, real-time load,
+  SNR), as #114 gives them
+- `queued`: how many blocks still wait behind this one
+
+`preview`, the answer to `preview`, followed by one binary message of
+`samples` samples:
+
+```json
+{"type": "preview", "samples": 144000}
+```
+
+`started`, once the models of `start` are loaded:
+
+```json
+{"type": "started", "models": ["snn/best.pt", "tcn/best.pt"]}
+```
+
+`error`, when a message can't be done; the session goes on as before:
+
+```json
+{"type": "error", "message": "snn/x.pt can't run live: it was trained with stft.causal = false, ..."}
+```
+
+### Page to server
+
+`start` starts a new session. Blocks before the first `start` give an error.
+
+```json
+{"type": "start", "models": ["snn/best.pt", "tcn/best.pt"], "sample_rate": 48000, "noise": "rain=40&fan=20&seed=8f3a"}
+```
+
+`noise` is a link from `noise.py`, or `null` to use the microphone as it is.
+
+`noise` changes the mix while the models keep running (`null` for none):
+
+```json
+{"type": "noise", "noise": "rain=60&seed=8f3a"}
+```
+
+`preview` asks for a few seconds of a mix, at the page's sample rate:
+
+```json
+{"type": "preview", "noise": "rain=40&seed=8f3a", "sample_rate": 48000, "seconds": 3}
+```
+
+A binary message is a microphone block, of any length. Each gives one `block`
+back, as long as it.
