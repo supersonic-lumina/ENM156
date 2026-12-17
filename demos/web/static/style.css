@@ -75,3 +75,11 @@ body {
 #sliders output {
   font-variant-numeric: tabular-nums;
 }
+
+#models {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}

@@ -1,6 +1,7 @@
 import { connect } from "./server.js";
 import { setupListening } from "./listen.js";
 import { setupMixer } from "./mixer.js";
+import { setupModels } from "./models.js";
 import { mic, unsupportedReason, openMic, listMics, processingSettings, setOutput } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -144,6 +145,7 @@ if (reason) {
     const session = await connect(mic.context.sampleRate);
     await setupListening(session, () => useMic($("mic-select").value));
     setupMixer(session);
+    setupModels(session);
   });
   $("mic-select").addEventListener("change", (e) => useMic(e.target.value));
   navigator.mediaDevices.addEventListener("devicechange", async () => {

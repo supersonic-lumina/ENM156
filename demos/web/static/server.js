@@ -8,12 +8,28 @@ import { mixDbfs, parseLink } from "./mixlink.js";
 
 export const STREAMS = ["voice", "noise", "noisy", "a", "b"];
 
+// A checkpoint the server offers, as the page shows it:
+//   { name: "snn-default", type: "snn", hidden: [256, 256], sampleRate: 16000,
+//     scores: { pesq: 2.31, stoi: 0.89, si_sdr: 12.4 } }
+// type is the checkpoint's model.type, hidden its layer sizes. scores holds
+// #110's test scores, or is null when the checkpoint has none.
+const STAND_IN_MODELS = [
+  { name: "snn-default", type: "snn", hidden: [256, 256], sampleRate: 16000, scores: null },
+  { name: "mlp-default", type: "mlp", hidden: [512, 512], sampleRate: 16000, scores: null },
+];
+
 export class Session extends EventTarget {
   constructor(sampleRate) {
     super();
     this.sampleRate = sampleRate;
     this.blockSize = 2048;
     this.pending = 0; // blocks sent that haven't come back
+    this.models = STAND_IN_MODELS;
+  }
+
+  // Which checkpoints run as models A and B, by name.
+  chooseModels(a, b) {
+    this.chosen = { a, b };
   }
 
   // Noise settings as in the link, or "" for none.
