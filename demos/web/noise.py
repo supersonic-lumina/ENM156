@@ -9,7 +9,10 @@ all made from one seed, and the settings as a short string for the page's link.
 Levels: 0 is off. Otherwise a source alone has an RMS of -65 + level/2 dBFS
 (dbfs()), so 2 steps are 1 dB: 60 is -35 dBFS, about 5 dB under a voice close
 to a laptop microphone. Sources add up as powers. SOURCES gives each source's
-range: rain and clicks stop lower, where their peaks reach about 0 dBFS.
+range: rain and clicks stop lower, where their peaks reach about 0 dBFS. Pink,
+brown and fan at 100 peak there too, and loud sources together go up to 6 dB
+past it, so read() bends samples above KNEE smoothly toward 1 and never returns
+more than 1. Samples up to KNEE stay as they are.
 
 Each source has its own random stream, seeded from the seed and the source's
 name, so changing one level, or adding a source later, leaves the others as
@@ -40,11 +43,18 @@ SOURCES: dict[str, tuple[int, int]] = {  # name: (lowest, highest level)
 }
 CHUNK = 4096
 MIN_SAMPLE_RATE = 8000
+KNEE = 0.9
 
 
 def dbfs(level: int) -> float:
     """The RMS of a source alone at this level (above 0), in dBFS."""
     return -65 + level / 2
+
+
+def _limit(x: np.ndarray) -> np.ndarray:
+    """x as it is up to KNEE; above that, bent smoothly toward 1, which it never passes."""
+    bent = np.sign(x) * (KNEE + (1 - KNEE) * np.tanh((np.abs(x) - KNEE) / (1 - KNEE)))
+    return np.where(np.abs(x) > KNEE, bent, x)
 
 
 def _sos(zeros: list[float], poles: list[float], sample_rate: int) -> np.ndarray:
@@ -212,14 +222,14 @@ class NoiseMix:
         return "&".join(on + [f"seed={self.seed:x}"])
 
     def read(self, n: int) -> np.ndarray:
-        """The next n samples, float32."""
+        """The next n samples, float32, from -1 to 1."""
         pieces, have = [self._left], len(self._left)
         while have < n:
             mixed = np.zeros(CHUNK)
             for gain, source in self._sources:
                 mixed += gain * source.chunk(self._start)
             self._start += CHUNK
-            pieces.append(mixed.astype(np.float32))
+            pieces.append(_limit(mixed).astype(np.float32))
             have += CHUNK
         joined = np.concatenate(pieces)
         self._left = joined[n:]

@@ -3,8 +3,10 @@ Checks demos/web/noise.py:
   - the same settings give the same samples, read in blocks of any size, at
     48, 44.1 and 8 kHz; another seed gives others
   - level 0 is silence, alone and next to other sources
-  - each source keeps its samples when another source's level changes
+  - each source keeps its samples when another source's level changes,
+    wherever the mix stays under KNEE
   - a source alone at a level has the RMS that dbfs() gives
+  - no sample goes past 1, with each source alone or every source at its top
   - settings that don't exist are errors that say what is allowed
   - a link gives the mix it describes, and link() gives a string that gives
     the same samples again; a link that can't be read says why
@@ -18,7 +20,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "demos" / "web"))
-from noise import SOURCES, NoiseMix, dbfs  # noqa: E402
+from noise import KNEE, SOURCES, NoiseMix, dbfs  # noqa: E402
 
 failures: list[str] = []
 
@@ -62,12 +64,21 @@ def check_levels() -> None:
         others = {other: 30 for other in SOURCES if other != name}
         apart = read(others)
         for level in (10, SOURCES[name][1]):
-            together = read({**others, name: level})
-            check(np.allclose(together - read({name: level}), apart, atol=1e-6),
+            together, alone = read({**others, name: level}), read({name: level})
+            unbent = (np.abs(together) < KNEE) & (np.abs(alone) < KNEE)
+            check(np.allclose((together - alone)[unbent], apart[unbent], atol=1e-6),
                   f"setting {name} to {level} leaves the other sources' samples as they were")
     for name in SOURCES:
         rms = 10 * np.log10(np.mean(NoiseMix({name: 40}, 5, 16000).read(60 * 16000).astype(np.float64) ** 2))
         check(abs(rms - dbfs(40)) < 1, f"{name} at level 40 has an RMS of {rms:.1f} dBFS, {dbfs(40)} expected")
+
+
+def check_peaks() -> None:
+    tops = {name: high for name, (_, high) in SOURCES.items()}
+    mixes = {f"{name} alone": {name: high} for name, high in tops.items()} | {"every source": tops}
+    for what, levels in mixes.items():
+        peak = np.abs(NoiseMix(levels, 0x8F3A, 48000).read(30 * 48000)).max()
+        check(peak <= 1, f"{what} at the top level peaks at {peak:.3f}, at most 1")
 
 
 def check_errors() -> None:
@@ -117,6 +128,7 @@ def main() -> None:
     for sample_rate in (48000, 44100, 8000):
         check_blocks(sample_rate)
     check_levels()
+    check_peaks()
     check_errors()
     check_link()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
