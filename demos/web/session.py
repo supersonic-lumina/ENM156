@@ -42,7 +42,8 @@ CPU = torch.device("cpu")
 
 class Noise(Protocol):
     def read(self, n: int) -> Any:
-        """The next n noise samples at the page's sample rate: exactly n, or process() raises ValueError."""
+        """The next n noise samples at the page's sample rate, flat or as a column (n, 1):
+        exactly n, or process() raises ValueError."""
 
 
 class Resampler:
@@ -184,7 +185,7 @@ class Session:
         """Mic samples at sample_rate, any length -> the streams, each as long, lined up, and stats."""
         voice = np.asarray(block, dtype=np.float64).reshape(-1)
         n = len(voice)
-        noise = np.zeros(n) if self.noise is None else np.asarray(self.noise.read(n), dtype=np.float64)
+        noise = np.zeros(n) if self.noise is None else np.asarray(self.noise.read(n), dtype=np.float64).reshape(-1)
         if len(noise) != n:
             raise ValueError(f"the noise source's read({n}) gave {len(noise)} samples, not {n}")
         noisy = voice + noise

@@ -9,7 +9,7 @@ Checks demos/web/session.py on small untrained models, without a sound card or a
   - the pJ per frame add up to CostMeter.cost() over the same frames, and the stats are JSON
   - without noise there is no voice, noise or SNR; a new noise mix keeps everything lined up
   - a checkpoint that can't run live is refused with the reason
-  - a noise source that runs out is refused with both lengths
+  - a noise source that runs out is refused with both lengths; noise read as a column is flattened
 
   .venv/bin/python tests/test_demo_session.py
 """
@@ -74,6 +74,13 @@ class Reader:
         out = self.samples[self.at:self.at + n]
         self.at += n
         return out
+
+
+class ColumnReader(Reader):
+    """Reader, but as a mono column (n, 1), as soundfile.read(..., always_2d=True) gives."""
+
+    def read(self, n: int) -> np.ndarray:
+        return super().read(n)[:, None]
 
 
 class PassThrough(StreamingDenoiser):
@@ -226,6 +233,18 @@ def check_noise_runs_out(tmp: Path) -> None:
         check("400" in str(error) and "600" in str(error), f"a noise source that runs out is refused: {error}")
 
 
+def check_column_noise(tmp: Path) -> None:
+    rng = np.random.default_rng(5)
+    mic, noise = 0.1 * rng.standard_normal(4000), 0.05 * rng.standard_normal(4000)
+    s = session.Session([saved(tmp, "mlp")[0]], 16000, ColumnReader(noise))
+    outs = run(s, mic)
+    lag = lambda x: np.concatenate([np.zeros(s.delay), x])[:len(mic)]  # noqa: E731
+    check(np.allclose(joined(outs, "noise"), lag(noise), atol=1e-6)
+          and np.allclose(joined(outs, "noisy"), lag(mic + noise), atol=1e-6)
+          and len(joined(outs, "models", 0)) == len(mic),
+          "noise read as a mono column (n, 1) is flattened like the microphone")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         check_resampler()
@@ -235,6 +254,7 @@ def main() -> None:
         check_new_noise(Path(tmp))
         check_refused(Path(tmp))
         check_noise_runs_out(Path(tmp))
+        check_column_noise(Path(tmp))
     if failures:
         print(f"\n{len(failures)} failed")
         sys.exit(1)
