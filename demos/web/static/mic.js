@@ -27,17 +27,31 @@ export function unsupportedReason() {
   return null;
 }
 
+let latest = 0; // number of the last openMic call
+
 // Opens a microphone, by device id or the browser's default, and makes it the chosen one.
+// Resolves to false, and drops its stream, if a later call replaced this one meanwhile.
 export async function openMic(deviceId) {
+  const request = ++latest;
   const audio = Object.fromEntries(PROCESSING.map((name) => [name, false]));
   if (deviceId) audio.deviceId = { exact: deviceId };
-  const stream = await navigator.mediaDevices.getUserMedia({ audio });
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio });
+  } catch (err) {
+    if (request !== latest) return false;
+    throw err;
+  }
 
   if (!mic.context) {
     mic.context = new AudioContext();
     mic.input = mic.context.createGain();
   }
   await mic.context.resume();
+  if (request !== latest) {
+    stream.getTracks().forEach((t) => t.stop());
+    return false;
+  }
 
   source?.disconnect();
   mic.stream?.getTracks().forEach((t) => t.stop());
@@ -46,6 +60,7 @@ export async function openMic(deviceId) {
   source = mic.context.createMediaStreamSource(stream);
   source.connect(mic.input);
   mic.events.dispatchEvent(new Event("change"));
+  return true;
 }
 
 // Audio inputs, as {deviceId, label}. Labels are only known after permission.

@@ -49,7 +49,7 @@ function showProcessing() {
 
 async function useMic(deviceId) {
   try {
-    await openMic(deviceId);
+    if (!(await openMic(deviceId))) return false; // a later choice replaced this one
     showError("");
   } catch (err) {
     showError(errorText(err));
