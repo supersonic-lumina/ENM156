@@ -18,14 +18,17 @@ function errorText(err) {
 
 async function fillMicList() {
   const select = $("mic-select");
-  const current = mic.track?.getSettings().deviceId;
-  select.replaceChildren(
-    ...(await listMics()).map(({ deviceId, label }) => {
-      const option = new Option(label, deviceId);
-      option.selected = deviceId === current;
-      return option;
-    }),
+  // Once the track has ended nothing is selected, so choosing that microphone again fires "change".
+  const current = mic.track?.readyState === "live" ? mic.track.getSettings().deviceId : "";
+  const options = (await listMics()).map(
+    ({ deviceId, label }) => new Option(label, deviceId, false, deviceId === current),
   );
+  if (!current) {
+    const placeholder = new Option("Choose a microphone", "", false, true);
+    placeholder.disabled = true;
+    options.unshift(placeholder);
+  }
+  select.replaceChildren(...options);
 }
 
 const PROCESSING_NAMES = {
