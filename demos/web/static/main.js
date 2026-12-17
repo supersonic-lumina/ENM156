@@ -15,8 +15,9 @@ function showError(text) {
 
 function errorText(err) {
   if (err.name === "NotAllowedError") {
-    return "Microphone access was denied. Allow it in the browser's address bar, then reload.";
+    return "Microphone access was denied. Allow it in the browser's address bar, then try again.";
   }
+  if (err.name === "OverconstrainedError") return "That microphone is no longer connected.";
   if (err.name === "NotFoundError") return "No microphone was found.";
   if (err.name === "NotReadableError") return "The microphone is in use by another program or can't be read.";
   return `Could not open the microphone: ${err.message}`;
@@ -48,7 +49,8 @@ const PROCESSING_NAMES = {
 // Says whether the browser turned its own processing off, as asked.
 function showProcessing() {
   const settings = processingSettings();
-  const on = Object.keys(settings).filter((k) => settings[k] === true);
+  // Only false counts as off: newer browsers may report a mode such as "all" instead of true.
+  const on = Object.keys(settings).filter((k) => settings[k] !== false && settings[k] !== undefined);
   const unknown = Object.keys(settings).filter((k) => settings[k] === undefined);
   const names = (keys) => keys.map((k) => PROCESSING_NAMES[k]).join(", ");
   let text = "The browser's echo cancellation, noise suppression and automatic gain are off.";
@@ -60,6 +62,10 @@ function showProcessing() {
 
 // The device whose track ended (unplugged), to reopen when it comes back.
 let lostDeviceId = null;
+
+// "default" and "communications" stand for whichever microphone the system picks, so
+// they come back at once as another microphone: those are not reopened by themselves.
+const SYSTEM_CHOICES = ["default", "communications"];
 
 async function useMic(deviceId) {
   try {
@@ -84,8 +90,13 @@ async function useMic(deviceId) {
   lostDeviceId = null;
   track.addEventListener("ended", () => {
     if (mic.track !== track) return; // an older microphone, no longer the chosen one
-    lostDeviceId = openedId;
-    showError("The microphone stopped. Choose it again or plug it back in.");
+    lostDeviceId = SYSTEM_CHOICES.includes(openedId) ? null : openedId;
+    showError(
+      lostDeviceId
+        ? "The microphone stopped. Choose it again or plug it back in."
+        : "The microphone stopped. Choose a microphone.",
+    );
+    $("processing").textContent = "";
     fillMicList();
   });
   showProcessing();
@@ -107,6 +118,7 @@ function startMeter() {
   });
   const samples = new Float32Array(2048);
   let shown = 0;
+  let clippedAt = -Infinity; // time of the last clipped sample, to keep the meter red long enough to see
 
   function draw() {
     let peak = 0;
@@ -115,10 +127,11 @@ function startMeter() {
       for (const s of samples) peak = Math.max(peak, Math.abs(s));
     }
     shown = Math.max(peak, shown * 0.95);
+    if (peak >= 0.99) clippedAt = performance.now();
     const db = 20 * Math.log10(shown);
     const percent = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
     $("meter-bar").style.width = `${percent}%`;
-    $("meter-bar").classList.toggle("clip", shown >= 0.99);
+    $("meter-bar").classList.toggle("clip", performance.now() - clippedAt < 1000);
     $("meter-db").textContent = Number.isFinite(db) ? `${db.toFixed(1)} dB` : "-∞ dB";
     requestAnimationFrame(draw);
   }

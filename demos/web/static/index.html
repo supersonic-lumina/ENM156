@@ -22,7 +22,7 @@
       <label>Microphone
         <select id="mic-select"></select>
       </label>
-      <div class="meter" aria-label="Microphone level">
+      <div class="meter" role="meter" aria-label="Microphone level">
         <div id="meter-bar"></div>
       </div>
       <span id="meter-db">-∞ dB</span>
@@ -90,7 +90,7 @@
     </figure>
 
     <h3>Energy</h3>
-    <p class="estimate">An estimate: operation counts times the energy per operation (45 nm figures, Horowitz 2014), for hardware built for each model. Not a measurement of this computer.</p>
+    <p class="estimate">An estimate: operation counts times the energy per operation set in <code>[energy]</code> in config.toml (by default 45 nm figures, Horowitz 2014), for hardware built for each model. Not a measurement of this computer.</p>
     <figure>
       <p><span class="key model-a"></span>Model A: <span id="energy-a"></span></p>
       <p><span class="key model-b"></span>Model B: <span id="energy-b"></span></p>

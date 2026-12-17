@@ -13,10 +13,12 @@ let seed = "0";
 let addNoise = true;
 let session;
 let voicePowers = [];
-let sessionSnr = null; // the take's SNR as the session last gave it
+let takeEnergy = { voice: 0, noise: 0 }; // the take's voice and noise streams, summed squares
 let preview = null; // the noise playing on its own
 let previewRequest = 0;
 let previewTimer;
+let sendTimer;
+const SEND_DELAY = 150; // ms: a dragged slider updates the link and the server once it pauses, not at every step
 
 // Settings like "fan=20&rain=40&seed=8f3a": the sources that are on, in SOURCES order, then the seed.
 export function mixLink() {
@@ -53,13 +55,17 @@ export function setupMixer(serverSession) {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(updatePreview, 200);
   });
-  session.addEventListener("stats", ({ data }) => {
-    sessionSnr = data.snr;
+  // The take's SNR from the voice and noise the server mixed, over the whole take so far.
+  // (The session's per-block SNR is null whenever the voice is silent, so it flickers.)
+  session.addEventListener("blocks", ({ data: [voice, noise] }) => {
+    if (take.state !== "recording" && take.state !== "waiting") return;
+    for (const x of voice) takeEnergy.voice += x * x;
+    for (const x of noise) takeEnergy.noise += x * x;
     showSnr();
   });
   listening.addEventListener("state", () => {
     const recording = take.state === "recording";
-    if (recording) sessionSnr = null;
+    if (recording) takeEnergy = { voice: 0, noise: 0 };
     showSnr();
     if (recording) previewBox.checked = false;
     previewBox.disabled = recording;
@@ -111,8 +117,13 @@ function changed() {
     label.querySelector("output").textContent = levels[name] ? `${dbfs(levels[name]).toFixed(1)} dBFS` : "off";
   }
   document.getElementById("seed").textContent = `seed ${seed}`;
-  history.replaceState(null, "", `#${mixLink()}`);
-  session.setNoise(addNoise ? mixLink() : "");
+  // Chrome ignores replaceState after 200 calls in 10 s, and each noise message
+  // restarts the sources on the server, so a drag sends only where it pauses.
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => {
+    history.replaceState(null, "", `#${mixLink()}`);
+    session.setNoise(addNoise ? mixLink() : "");
+  }, SEND_DELAY);
   if (take.state === "recording") take.mixChanged = true;
   showSnr();
   mixer.dispatchEvent(new Event("change"));
@@ -127,9 +138,10 @@ function measureVoice(block) {
 }
 
 // Before a take: an estimate from the sliders and the microphone. During a take
-// and after it: the session's SNR.
+// and after it: the voice and noise the server mixed, over the take.
 function showSnr() {
   const noise = mixDbfs(levels);
+  const sessionSnr = takeEnergy.voice && takeEnergy.noise ? 10 * Math.log10(takeEnergy.voice / takeEnergy.noise) : null;
   let text = Number.isFinite(noise) ? `Noise ${noise.toFixed(1)} dBFS.` : "No noise source is on.";
   if (take.state !== "idle" && Number.isFinite(sessionSnr)) {
     text += take.state === "recording" ? ` SNR ${sessionSnr.toFixed(1)} dB.` : ` The take's SNR: ${sessionSnr.toFixed(1)} dB.`;

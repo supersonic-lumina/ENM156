@@ -11,6 +11,9 @@ import { linkProblem, mixDbfs, parseLink } from "./mixlink.js";
 export const STREAMS = ["voice", "noise", "noisy", "a", "b"];
 const SERVER_STREAMS = { voice: "voice", noise: "noise", noisy: "noisy", A: "a", B: "b" };
 const CONNECT_SECONDS = 3;
+const DEFAULT_RATE = 16000; // config.toml's data.sample_rate: load_checkpoint keeps it for a checkpoint that stores none
+const DEFAULT_HOP = 128; // config.toml's stft.hop, likewise
+const STALL_SECONDS = 10; // finish() gives up when nothing has come back for this long
 
 // A checkpoint the server offers, as the page shows it:
 //   { name: "runs/snn/best.pt", type: "snn", hidden: [256, 256], sampleRate: 16000,
@@ -25,7 +28,8 @@ function pageModel({ name, config, test, live }) {
     type === "snn" ? config.snn?.hidden
     : type === "tcn" ? (config.tcn?.dilations ?? []).map(() => config.tcn.channels)
     : config.model?.hidden;
-  const frameSeconds = sampleRate && config.stft?.hop ? config.stft.hop / sampleRate : null;
+  // No checkpoint in runs/ stores its rate: the server then runs it at config.toml's.
+  const frameSeconds = (config.stft?.hop ?? DEFAULT_HOP) / (sampleRate ?? DEFAULT_RATE);
   return { name, type, hidden: hidden ?? [], sampleRate, frameSeconds, scores: test, live };
 }
 
@@ -40,12 +44,12 @@ function pageModel({ name, config, test, live }) {
 //                parts: { first_layer, spikes, neuron_updates, stft },  pJ that add up to pj, or null
 //                spikes: [12, 3],    spikes per layer, or null if not an SNN
 //                spiked: [[3, 17], [8]] }] }  per layer, the neurons that spiked, or null
-// From #114's stats: { snr, models: [{ frames, pj: [...], spikes: [[...]] | null, load }] },
-// in the order of start(). parts and spiked come from #118's session change
-// (branch feat/118-demo-session-stats), not merged yet; until then they are null.
+// From #114's stats: { snr, models: [{ frames, pj: [...], parts: [...], spikes: [[...]] | null,
+// spiked: [[[...]]] | null, load }] }, in the order of start(); parts and spiked are #132's.
+// models: the take's checkpoints, as { a, b }, for their frame length.
 function pageStats(stats, models) {
   const model = (raw, info) => ({
-    frameSeconds: info?.frameSeconds ?? 0,
+    frameSeconds: info?.frameSeconds ?? DEFAULT_HOP / DEFAULT_RATE,
     realtime: raw.load,
     frames: raw.pj.map((pj, i) => ({
       pj,
@@ -92,6 +96,7 @@ class BaseSession extends EventTarget {
     this.sampleRate = sampleRate;
     this.blockSize = 2048;
     this.pending = 0; // blocks sent that haven't come back
+    this.refused = false; // the server refused this take's start: its blocks aren't sent
     this.link = "";
     this.previews = []; // resolve functions of the previews asked for, oldest first
   }
@@ -105,6 +110,11 @@ class BaseSession extends EventTarget {
   chosenModels() {
     const find = (name) => this.models.find((m) => m.name === name) ?? this.models[0];
     return { a: find(this.chosen?.a), b: find(this.chosen?.b) };
+  }
+
+  // A take keeps the checkpoints it started with, even if the pickers change during it.
+  beginTake() {
+    this.takeModels = this.chosenModels();
   }
 
   receive(blocks, stats) {
@@ -125,10 +135,31 @@ class BaseSession extends EventTarget {
     this.dispatchEvent(new MessageEvent("error", { data: { to, message } }));
   }
 
-  // Resolves once every block sent has come back.
+  // Resolves to true once every block sent has come back, or to false when
+  // nothing has come back for STALL_SECONDS: the blocks still out are given up.
   finish() {
-    if (this.pending === 0) return Promise.resolve();
-    return new Promise((resolve) => this.addEventListener("idle", resolve, { once: true }));
+    if (this.pending === 0) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let timer;
+      const done = (finished) => {
+        clearTimeout(timer);
+        this.removeEventListener("blocks", wait);
+        this.removeEventListener("idle", idle);
+        if (!finished) {
+          this.pending = 0;
+          this.gaveUp = true; // blocks that still come back belong to no take
+        }
+        resolve(finished);
+      };
+      const wait = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => done(false), STALL_SECONDS * 1000);
+      };
+      const idle = () => done(true);
+      this.addEventListener("blocks", wait);
+      this.addEventListener("idle", idle);
+      wait();
+    });
   }
 }
 
@@ -142,7 +173,9 @@ class StandInSession extends BaseSession {
 
   // Refuses a link as the server would, with an error of the same shape.
   start() {
+    this.beginTake();
     const problem = linkProblem(this.link);
+    this.refused = Boolean(problem);
     if (problem) this.error({ to: "start", message: problem });
   }
 
@@ -154,8 +187,9 @@ class StandInSession extends BaseSession {
   }
 
   send(block) {
+    if (this.refused) return;
     this.pending++;
-    const { a, b } = this.chosenModels();
+    const { a, b } = this.takeModels;
     const stats = { snr: null, models: { a: standInStats(block, this.sampleRate, a), b: standInStats(block, this.sampleRate, b) } };
     setTimeout(() => this.receive(STREAMS.map(() => block), stats), 0);
   }
@@ -178,12 +212,13 @@ class ServerSession extends BaseSession {
   constructor(sampleRate, socket, hello) {
     super(sampleRate);
     this.standIn = false;
-    this.started = false;
+    this.started = false; // the server confirmed the take's start
+    this.waiting = null; // blocks of a take whose start the server hasn't answered yet, or null
     this.socket = socket;
     this.models = hello.models.map(pageModel);
     this.sources = Object.fromEntries(Object.entries(hello.sources).map(([name, [, highest]]) => [name, highest]));
     this.header = null; // the text message that the next binary one belongs to
-    socket.onmessage = ({ data }) => (typeof data === "string" ? this.text(JSON.parse(data)) : this.binary(data));
+    socket.onmessage = ({ data }) => (typeof data === "string" ? this.text(readJson(data)) : this.binary(data));
     socket.onclose = () => this.closed();
   }
 
@@ -191,11 +226,15 @@ class ServerSession extends BaseSession {
     this.socket.send(JSON.stringify(message));
   }
 
-  // A new session on the server, with the chosen models and the current
-  // noise. The server handles messages in order, so blocks can follow at once.
+  // A new session on the server, with the chosen models and the current noise.
+  // Blocks wait until the server says it started: if it refuses, the previous
+  // session would still be there to run them, under the new models' names.
   start() {
+    this.started = this.refused = this.gaveUp = false;
+    this.beginTake();
+    this.waiting = [];
+    this.startLink = this.link;
     this.json({ type: "start", models: [this.chosen?.a, this.chosen?.b], sample_rate: this.sampleRate, noise: this.link });
-    this.started = true;
   }
 
   setNoise(link) {
@@ -204,8 +243,26 @@ class ServerSession extends BaseSession {
   }
 
   send(block) {
+    if (this.refused) return;
     this.pending++;
-    this.socket.send(block);
+    if (this.waiting) this.waiting.push(block);
+    else this.socket.send(block);
+  }
+
+  // The server's answer to start: send the blocks that waited for it.
+  confirmStart() {
+    this.started = true;
+    if (this.link !== this.startLink) this.json({ type: "noise", noise: this.link }); // changed meanwhile
+    this.waiting?.forEach((block) => this.socket.send(block));
+    this.waiting = null;
+  }
+
+  // The server refused the start: the take's blocks are dropped, not sent.
+  refuseStart() {
+    this.refused = true;
+    this.waiting = null;
+    this.pending = 0;
+    this.dispatchEvent(new Event("idle"));
   }
 
   // A few seconds of the mix, or null if the server refused.
@@ -215,6 +272,8 @@ class ServerSession extends BaseSession {
   }
 
   text(message) {
+    if (message.type === "started") this.confirmStart();
+    if (message.type === "error" && message.to === "start") this.refuseStart();
     if (message.type === "error") this.error(message);
     if (message.type === "block" || message.type === "preview") this.header = message;
   }
@@ -222,6 +281,7 @@ class ServerSession extends BaseSession {
   // Nothing more will come: the take stops waiting and the previews give up.
   closed() {
     this.previews.splice(0).forEach((resolve) => resolve(null));
+    this.waiting = null;
     this.pending = 0;
     this.dispatchEvent(new Event("idle"));
     this.dispatchEvent(new MessageEvent("error", { data: { to: null, message: "The connection to the server closed. Reload the page." } }));
@@ -233,14 +293,25 @@ class ServerSession extends BaseSession {
     const samples = new Float32Array(data);
     if (header?.type === "preview") {
       this.previews.shift()?.(samples);
-    } else if (header?.type === "block") {
+    } else if (header?.type === "block" && !this.waiting && !this.gaveUp) {
+      // (blocks from before this take's start was confirmed, or given up on, are dropped)
       // Without added noise there is no voice or noise stream: silence stands in.
       const n = header.samples;
       const byName = Object.fromEntries(
         header.streams.map((name, i) => [SERVER_STREAMS[name], samples.slice(i * n, (i + 1) * n)]),
       );
-      this.receive(STREAMS.map((name) => byName[name] ?? new Float32Array(n)), pageStats(header.stats, this.chosenModels()));
+      this.receive(STREAMS.map((name) => byName[name] ?? new Float32Array(n)), pageStats(header.stats, this.takeModels));
     }
+  }
+}
+
+// A text message from the server. One it can't read (a test score saved as NaN
+// is written as NaN, which isn't JSON) becomes an error that names the problem.
+function readJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    return { type: "error", to: null, message: `The server sent a message the page can't read (${err.message}).` };
   }
 }
 
@@ -255,13 +326,17 @@ export async function connect(sampleRate) {
     const timer = setTimeout(() => socket.close(), CONNECT_SECONDS * 1000);
     socket.onmessage = ({ data }) => {
       clearTimeout(timer);
-      resolve({ socket, hello: JSON.parse(data) });
+      resolve({ socket, hello: readJson(data) });
     };
     socket.onerror = socket.onclose = () => {
       clearTimeout(timer);
       resolve(null);
     };
   });
+  if (opened?.hello.type === "error") {
+    opened.socket.close();
+    throw new Error(opened.hello.message);
+  }
   if (opened?.hello.type !== "hello") return new StandInSession(sampleRate);
   opened.socket.onerror = null;
   return new ServerSession(sampleRate, opened.socket, opened.hello);

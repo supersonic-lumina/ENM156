@@ -1,5 +1,6 @@
 // The SNN's spikes: a raster of which neurons spiked in each frame (one pixel
-// column per frame, layers stacked), and spikes per second.
+// column per frame, layers stacked), and spikes per second. A pixel holds
+// several neurons, so it is shaded by the share of them that spiked.
 
 import { colour, theme } from "./theme.js";
 
@@ -14,7 +15,7 @@ class Raster {
   }
 
   reset() {
-    this.columns = []; // per frame, the pixel rows of its spikes
+    this.columns = []; // per frame, [pixel row, share that spiked] of the rows with spikes
     this.draw();
     this.recent = []; // [spikes, seconds] of the frames in the last second
     this.total = 0;
@@ -23,26 +24,31 @@ class Raster {
 
   add({ frames, frameSeconds }) {
     if (!frames.length) return;
-    const snn = frames[0].spikes !== null;
+    // Only a spiking network spikes: with snn.spiking = false the counts are activations, not spikes.
+    const snn = frames[0].spiked !== null;
     this.box.hidden = !snn;
     if (!snn) return;
     this.canvas.hidden = !frames[0].spiked; // the session may give only the counts
-    const name = this.session.chosen?.[this.slot];
-    const hidden = this.session.models.find((m) => m.name === name)?.hidden ?? frames[0].spikes.map(() => 1);
+    const take = this.session.takeModels?.[this.slot]?.hidden;
+    const hidden = take?.length === frames[0].spikes.length ? take : frames[0].spikes.map(() => 1);
     const neurons = hidden.reduce((a, b) => a + b, 0);
+    const perPixel = Math.max(1, neurons / this.canvas.height);
+    const counts = new Float32Array(this.canvas.height);
     const { width, height } = this.canvas;
     for (const { spikes, spiked } of frames) {
       const count = spikes.reduce((sum, n) => sum + n, 0);
       this.total += count;
       this.recent.push([count, frameSeconds]);
       if (!spiked) continue;
-      const rows = [];
+      counts.fill(0);
       let offset = 0;
       spiked.forEach((layer, l) => {
-        for (const i of layer) rows.push(Math.floor(((offset + i) / neurons) * height));
+        for (const i of layer) counts[Math.min(height - 1, Math.floor(((offset + i) / neurons) * height))]++;
         offset += hidden[l];
       });
-      this.columns.push(rows);
+      const shades = []; // [pixel row, share of its neurons that spiked]
+      counts.forEach((n, y) => n && shades.push([y, Math.min(1, n / perPixel)]));
+      this.columns.push(shades);
       if (this.columns.length > width) this.columns.shift();
     }
     let seconds = this.recent.reduce((sum, [, s]) => sum + s, 0);
@@ -57,7 +63,13 @@ class Raster {
     this.context.fillRect(0, 0, width, height);
     this.context.fillStyle = colour(`model-${this.slot}`);
     const left = width - this.columns.length;
-    this.columns.forEach((rows, c) => rows.forEach((y) => this.context.fillRect(left + c, y, 1, 1)));
+    this.columns.forEach((shades, c) =>
+      shades.forEach(([y, share]) => {
+        this.context.globalAlpha = share;
+        this.context.fillRect(left + c, y, 1, 1);
+      }),
+    );
+    this.context.globalAlpha = 1;
   }
 
   show() {
