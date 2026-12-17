@@ -11,6 +11,7 @@ const VOICE_BLOCKS = 50; // how many voiced blocks the voice level is the mean o
 export const mixer = new EventTarget(); // "change" when the mix changes
 const levels = Object.fromEntries(Object.keys(SOURCES).map((name) => [name, 0]));
 let seed = "0";
+let addNoise = true;
 let session;
 let voicePowers = [];
 
@@ -60,6 +61,7 @@ export function setupMixer(serverSession) {
     sliders.append(label);
   }
   document.getElementById("random-mix").addEventListener("click", randomMix);
+  document.getElementById("add-noise").addEventListener("change", (e) => setAddNoise(e.target.checked));
   listening.addEventListener("micblock", ({ data }) => measureVoice(data));
 
   const fromLink = parseLink(location.hash);
@@ -67,6 +69,19 @@ export function setupMixer(serverSession) {
   seed = location.hash ? fromLink.seed : randomSeed();
   changed();
   document.getElementById("noise").hidden = false;
+}
+
+// Without noise there is no clean voice to compare with, so the voice, the
+// noise and the SNR are hidden.
+function setAddNoise(on) {
+  addNoise = on;
+  document.getElementById("mix").hidden = !on;
+  for (const radio of document.querySelectorAll('input[name="stream"]')) {
+    if (radio.value !== "voice" && radio.value !== "noise") continue;
+    radio.parentElement.hidden = !on;
+    if (!on && radio.checked) document.querySelector('input[name="stream"][value="noisy"]').click();
+  }
+  changed();
 }
 
 // One to three sources at random levels, and a new seed.
@@ -89,7 +104,7 @@ function changed() {
   }
   document.getElementById("seed").textContent = `seed ${seed}`;
   history.replaceState(null, "", `#${mixLink()}`);
-  session.setNoise(mixLink());
+  session.setNoise(addNoise ? mixLink() : "");
   showSnr();
   mixer.dispatchEvent(new Event("change"));
 }

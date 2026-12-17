@@ -35,10 +35,13 @@
 
   <section id="noise" hidden>
     <h2>Noise</h2>
-    <div id="sliders"></div>
-    <button id="random-mix" type="button">Random mix</button>
-    <span id="seed"></span>
-    <p id="snr"></p>
+    <label><input type="checkbox" id="add-noise" checked> Add noise. Off uses the microphone as it is.</label>
+    <div id="mix">
+      <div id="sliders"></div>
+      <button id="random-mix" type="button">Random mix</button>
+      <span id="seed"></span>
+      <p id="snr"></p>
+    </div>
   </section>
 
   <section id="listen" hidden>
