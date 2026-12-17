@@ -7,6 +7,8 @@ Checks demos/web/session.py on small untrained models, without a sound card or a
   - with models at 16 and 8 kHz on a 44.1 kHz page, a model that passes its input
     through comes out lined up with the noisy sound
   - the pJ per frame add up to CostMeter.cost() over the same frames, and the stats are JSON
+  - each frame's energy parts add up to its pJ, for an SNN and a conventional model; with
+    memory_bit set too
   - without noise there is no voice, noise or SNR; a new noise mix keeps everything lined up
   - a checkpoint that can't run live is refused with the reason
   - a noise source that runs out is refused with both lengths; noise read as a column is flattened
@@ -266,12 +268,40 @@ def check_clipped(tmp: Path) -> None:
     check(worst < 1e-4, f"the model hears the clipped sound (largest difference {worst:.1e})")
 
 
+def check_energy_parts(tmp: Path) -> None:
+    rng = np.random.default_rng(4)
+    mic = 0.3 * rng.standard_normal(4000)
+    for kind in ("snn", "mlp"):
+        path, _, _ = saved(tmp, kind)
+        stats = [o["stats"]["models"][0] for o in run(session.Session([path], 16000, None), mic)]
+        frames = [(pj, parts) for st in stats for pj, parts in zip(st["pj"], st["parts"], strict=True)]
+        check(len(frames) > 0 and all(set(parts) == {"first_layer", "spikes", "neuron_updates", "stft"}
+                                      and abs(sum(parts.values()) - pj) < 1e-9 * pj for pj, parts in frames),
+              f"{kind}: every frame's energy parts add up to its pJ")
+        last = frames[-1][1]
+        if kind == "snn":
+            check(all(v > 0 for v in last.values()), f"snn: every part costs something: {last}")
+        else:
+            check(last["first_layer"] > 0 and last["spikes"] == last["neuron_updates"] == 0 and last["stft"] > 0,
+                  f"mlp: its MACs go to first_layer, and it has no spikes or neuron updates: {last}")
+
+    model, cfg = small_model("snn")
+    cfg["energy"] = {**cfg.get("energy", {}), "memory_bit": 0.5}
+    denoiser, meter = StreamingDenoiser(model, cfg, CPU), CostMeter(model)
+    denoiser.process(torch.zeros(cfg["stft"]["hop"]))
+    meter.add()
+    cost = meter.cost(cfg)
+    parts = session.energy_parts(cost, cfg)
+    check(abs(sum(parts.values()) - cost["pj"]) < 1e-9 * cost["pj"], "with memory_bit set, the parts still add up")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         check_resampler()
         check_lined_up(Path(tmp))
         check_lined_up_resampled(Path(tmp))
         check_energy(Path(tmp))
+        check_energy_parts(Path(tmp))
         check_new_noise(Path(tmp))
         check_refused(Path(tmp))
         check_noise_runs_out(Path(tmp))

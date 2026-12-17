@@ -18,6 +18,7 @@ out["stats"] holds plain numbers and lists, ready for JSON:
   models  per model, in the order given:
     frames  frames the model ran in this block (0 while a hop is still filling)
     pj      estimated pJ of each of those frames (CostMeter.cost, with the STFT & features)
+    parts   what each frame's pJ goes to, adding up to it (energy_parts)
     spikes  spikes of each layer in each of those frames, None for a non-spiking model
     load    share of real time the model needed for them (Timing.load), None without frames
 """
@@ -34,7 +35,7 @@ from scipy.signal import firwin
 from denoiser.config import load_config, merge
 from denoiser.model import load_checkpoint
 from denoiser.snn.nets import SpikingModel
-from denoiser.snn.stats import CostMeter
+from denoiser.snn.stats import WEIGHT_BITS, CostMeter, energy_table
 from denoiser.stream import StreamingDenoiser
 from live_demo import BlockTimer, for_small_blocks, why_not_live
 
@@ -99,6 +100,23 @@ class Delay:
         return out
 
 
+def energy_parts(cost: dict[str, Any], cfg: dict[str, Any]) -> dict[str, float]:
+    """A frame's CostMeter.cost() in pJ, split up for the page's chart; they add up to cost["pj"]:
+      first_layer     the MACs: an SNN's first layer, fed by the input frame; all of a conventional network
+      spikes          the additions in the layers fed by spikes: synops, and the bias and skip additions
+                      that come with them each time step
+      neuron_updates  the spiking and readout neurons' state, each time step
+      stft            the STFT & features around the network
+    Weights read from memory (memory_bit, 0 by default) go to the MACs and synops that read them."""
+    pj = energy_table(cfg)
+    per_weight = WEIGHT_BITS * pj["memory_bit"]
+    synop_weights = cost["weights_read"] - cost["macs"]
+    return {"first_layer": cost["macs"] * (pj["mac"] + per_weight),
+            "spikes": (cost["synops"] + cost["bias_adds"]) * pj["synop"] + synop_weights * per_weight,
+            "neuron_updates": cost["neuron_updates"] * pj["neuron_update"],
+            "stft": cost["pipeline"]["pj"]}
+
+
 class ModelStream:
     """One checkpoint, run on the page's sound at its own rate."""
 
@@ -120,7 +138,7 @@ class ModelStream:
         # isn't complete yet and an untrained model clicks: it is played as silence
         self.unheard = self.denoiser.latency - self.hop
         self.spiking = isinstance(self.model, SpikingModel)
-        self.fixed_pj = None if self.spiking else CostMeter(self.model).cost(self.cfg)["pj"]
+        self.fixed_cost = None if self.spiking else CostMeter(self.model).cost(self.cfg)
 
         # Delay from page input to page output, at the common rate of both resamplers
         # (page rate * up), made a whole number of page samples by the up resampler's extra steps
@@ -144,22 +162,24 @@ class ModelStream:
         frames = len(self.waiting) // self.hop
         blocks, self.waiting = self.waiting[:frames * self.hop], self.waiting[frames * self.hop:]
         timer = BlockTimer(self.hop / self.rate)
-        out, pj, spikes = [], [], []
+        out, pj, parts, spikes = [], [], [], []
         for block in np.split(blocks, frames) if frames else []:
             out.append(timer.run(self.denoiser, torch.from_numpy(block).float()).numpy().astype(np.float64))
             if self.spiking:
                 meter = CostMeter(self.model)
                 meter.add()
-                pj.append(meter.cost(self.cfg)["pj"])
+                cost = meter.cost(self.cfg)
                 spikes.append(meter.spikes)
             else:
-                pj.append(self.fixed_pj)
+                cost = self.fixed_cost
+            pj.append(cost["pj"])
+            parts.append(energy_parts(cost, self.cfg))
         y = np.concatenate(out) if out else np.zeros(0)
         silent = min(self.unheard, len(y))
         y[:silent], self.unheard = 0, self.unheard - silent
         if self.up:
             y = self.up(y)
-        stats = {"frames": frames, "pj": pj, "spikes": spikes if self.spiking else None,
+        stats = {"frames": frames, "pj": pj, "parts": parts, "spikes": spikes if self.spiking else None,
                  "load": timer.timing().load if frames else None}
         return y, stats
 
