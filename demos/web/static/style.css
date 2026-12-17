@@ -6,7 +6,7 @@
   --fg: #191919;
   --muted: #666666;
   --line: #cccccc;
-  --grid: #e5e5e5;
+  --grid: #c8c8c8;
   --meter: #2e7d32;
   --clip: #b00020;
   --error: #b00020;
@@ -23,7 +23,7 @@
     --fg: #efefef;
     --muted: #9c9c9c;
     --line: #4d4d4d;
-    --grid: #333333;
+    --grid: #555555;
     --meter: #43a047;
     --clip: #ef5350;
     --error: #ff6b6b;
@@ -39,7 +39,7 @@
   --fg: #efefef;
   --muted: #9c9c9c;
   --line: #4d4d4d;
-  --grid: #333333;
+  --grid: #555555;
   --meter: #43a047;
   --clip: #ef5350;
   --error: #ff6b6b;
