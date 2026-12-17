@@ -17,9 +17,9 @@ let preview = null; // the noise playing on its own
 let previewRequest = 0;
 let previewTimer;
 
-// Settings like "fan=20&rain=40&seed=8f3a": the sources that are on, by name, then the seed.
+// Settings like "fan=20&rain=40&seed=8f3a": the sources that are on, in SOURCES order, then the seed.
 export function mixLink() {
-  const on = Object.keys(levels).sort().filter((name) => levels[name] > 0);
+  const on = Object.keys(levels).filter((name) => levels[name] > 0);
   return [...on.map((name) => `${name}=${levels[name]}`), `seed=${seed}`].join("&");
 }
 
