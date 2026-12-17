@@ -39,8 +39,11 @@ and the server catches up after the recording stops.
  "sources": {"rain": [0, 100], ...}}
 ```
 
-- `name`: the checkpoint's path, starting with its `--models` folder, so two
-  files with the same name in different folders don't clash
+- `name`: the checkpoint's path in its `--models` folder, with the folder's own
+  name in front: `--models /app/default-models /models` gives
+  `default-models/x.pt` and `models/x.pt`. A folder whose name another one
+  already has gets `-2`, `-3`, … after it, so names are unique. The server's own
+  paths aren't shown, also not in errors
 - `config`, `info`: as stored in the checkpoint
 - `test`: one number per metric for the denoised output
   (`info["test"]["scores"]["denoised"]`, stored by `evaluate.py --save-scores`),

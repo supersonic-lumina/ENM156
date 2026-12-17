@@ -36,10 +36,29 @@ def test_scores(info: dict[str, Any]) -> dict[str, float] | None:
 def list_checkpoints(folders: list[Path]) -> list[dict[str, Any]]:
     """Every checkpoint under `folders` with its stored settings and info, read
     without building the model. Files that aren't checkpoints with settings
-    are left out with a warning."""
+    are left out with a warning.
+
+    A checkpoint is named by its path in its folder, with the folder's own name
+    in front: "models/snn/best.pt". A folder whose name another one already has
+    gets -2, -3, ... after it, so names stay unique and the page never sees the
+    server's own paths."""
+    found: list[dict[str, Any]] = []
+    labels: set[str] = set()
+    for folder in dict.fromkeys(folder.resolve() for folder in folders):
+        paths = sorted(folder.rglob("*.pt"))
+        base = folder.name or "models"
+        label, n = base, 1
+        while label in labels:
+            n += 1
+            label = f"{base}-{n}"
+        labels.add(label)
+        found += read_checkpoints(paths, [f"{label}/{path.relative_to(folder).as_posix()}" for path in paths])
+    return found
+
+
+def read_checkpoints(paths: list[Path], names: list[str]) -> list[dict[str, Any]]:
     found = []
-    paths = [path for folder in dict.fromkeys(folders) for path in sorted(folder.rglob("*.pt"))]
-    for path in paths:
+    for path, name in zip(paths, names):
         try:
             checkpoint = torch.load(path, map_location="cpu", weights_only=True)
         except (OSError, RuntimeError, EOFError, pickle.UnpicklingError) as error:
@@ -49,7 +68,7 @@ def list_checkpoints(folders: list[Path]) -> list[dict[str, Any]]:
             print(f"Warning, {path} left out: it stores no settings", file=sys.stderr)
             continue
         cfg, info = checkpoint["config"], checkpoint.get("info", {})
-        found.append({"name": path.as_posix(), "path": path, "config": cfg, "info": info,
+        found.append({"name": name, "path": path, "config": cfg, "info": info,
                       "test": test_scores(info), "live": why_not_live(cfg)})
     return found
 
@@ -83,7 +102,13 @@ class Connection:
                     await self.command(json.loads(data))
             except (ValueError, KeyError, TypeError, OSError, SystemExit) as error:
                 # SystemExit: load_checkpoint's way to refuse a checkpoint
-                await self.ws.send_str(to_json({"type": "error", "message": str(error)}))
+                await self.ws.send_str(to_json({"type": "error", "message": self.hide_paths(str(error))}))
+
+    def hide_paths(self, text: str) -> str:
+        """The checkpoints' names in place of the server's paths to them."""
+        for name, path in self.checkpoints.items():
+            text = text.replace(str(path), name)
+        return text
 
     async def run(self, work: Callable[..., Any], *args: Any) -> Any:
         return await asyncio.get_running_loop().run_in_executor(None, work, *args)

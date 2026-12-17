@@ -3,6 +3,8 @@ Checks demos/web/server.py with a stand-in session that has #114's interface,
 without a browser:
   - the checkpoint list from two folders: each checkpoint's folder, settings
     and info, its test scores or none, why it can't run live; other files left out
+  - checkpoints are named after their folder's own name, unique also when two
+    folders have the same name, and the page never sees the server's paths
   - a client sends blocks of any length and gets each back with its streams
     lined up and as long as it, in order, with the session's stats
   - without added noise there is no voice and no noise stream
@@ -67,6 +69,9 @@ class StandInSession:
     slow_seconds = 0.0
 
     def __init__(self, models: list[Path], sample_rate: int, noise: Any) -> None:
+        for path in models:
+            if path.name == "centred.pt":  # as load_checkpoint refuses one, with its path
+                raise SystemExit(f"{path} can't run live: it was trained with stft.causal = false")
         self.models = models
         self.noise = noise
         self.history = torch.zeros(LATENCY)
@@ -114,10 +119,11 @@ async def receive_block(ws: Any) -> tuple[dict[str, Any], dict[str, np.ndarray]]
 
 async def check_checkpoint_list(client: TestClient, folder: Path, other: Path) -> None:
     ws = await client.ws_connect("/ws")
-    hello = await receive_json(ws)
+    text = (await ws.receive(timeout=10)).data
+    hello = json.loads(text)
     models = {entry["name"]: entry for entry in hello["models"]}
-    names = [f"{folder.as_posix()}/{name}" for name in ["centred.pt", "plain.pt", "scored/best.pt"]]
-    check(list(models) == [*names, f"{other.as_posix()}/plain.pt"],
+    names = [f"models/{name}" for name in ["centred.pt", "plain.pt", "scored/best.pt"]]
+    check(list(models) == [*names, "other/plain.pt"],
           f"the list has the checkpoints of both folders, named with their folder, and leaves out other files: "
           f"{list(models)}")
     plain, scored, centred = (models[name] for name in names[1:] + names[:1])
@@ -127,6 +133,7 @@ async def check_checkpoint_list(client: TestClient, folder: Path, other: Path) -
           "the denoised test scores are shown where the checkpoint has them, none otherwise")
     check(plain["live"] is None and "causal" in (centred["live"] or ""), "a checkpoint that can't run live says why")
     check(hello["sources"] == [{"name": "hum", "levels": [0, 100]}], "the noise sources come with the list")
+    check(str(folder.parent) not in text, "the list doesn't show the server's paths")
     await ws.close()
 
 
@@ -192,6 +199,8 @@ async def check_errors(client: TestClient) -> None:
     refused = await receive_json(ws)
     await ws.send_json({"type": "preview", "noise": "", "sample_rate": 48000})
     empty_preview = await receive_json(ws)
+    await ws.send_json({"type": "start", "models": ["models/centred.pt", PLAIN], "sample_rate": 48000, "noise": None})
+    refused_model = await receive_json(ws)
     check(early["type"] == "error" and "start" in early["message"], f"a block before start is an error: {early}")
     check(unknown["type"] == "error" and "../plain.pt" in unknown["message"],
           f"a checkpoint that isn't in the list is refused: {unknown}")
@@ -199,6 +208,8 @@ async def check_errors(client: TestClient) -> None:
     check(refused["type"] == "error" and "'rain'" in refused["message"],
           f"a noise link the mix refuses comes back as an error: {refused}")
     check(empty_preview["type"] == "error", f"an empty link has nothing to preview: {empty_preview}")
+    check(refused_model["type"] == "error" and refused_model["message"].startswith("models/centred.pt can't"),
+          f"a checkpoint the session refuses is named in the error, not shown by its path: {refused_model}")
     await ws.send_json({"type": "start", "models": [PLAIN, PLAIN], "sample_rate": 48000, "noise": None})
     check((await receive_json(ws))["type"] == "started", "the connection goes on after an error")
     await ws.close()
@@ -228,7 +239,7 @@ async def check_queue(client: TestClient) -> None:
 
 async def check_server(folder: Path, other: Path, static: Path) -> None:
     global PLAIN, SCORED
-    PLAIN, SCORED = f"{folder.as_posix()}/plain.pt", f"{folder.as_posix()}/scored/best.pt"
+    PLAIN, SCORED = "models/plain.pt", "models/scored/best.pt"
     server.STATIC = static
     app = server.make_app([folder, other, folder], StandInSession, StandInNoise, [{"name": "hum", "levels": [0, 100]}])
     async with TestClient(TestServer(app)) as client:
@@ -240,6 +251,19 @@ async def check_server(folder: Path, other: Path, static: Path) -> None:
         await check_blocks(client)
         await check_errors(client)
         await check_queue(client)
+
+
+def check_folder_names(tmp: Path) -> None:
+    """The folders the Docker image passes, then one with the same name, then one named like that one's label."""
+    folders = [tmp / "app" / "default-models", tmp / "models", tmp / "mine" / "models", tmp / "x" / "models-2"]
+    cfg = merge(copy.deepcopy(load_config()), copy.deepcopy(SMALL))
+    model = make_model(cfg)
+    for folder in folders:
+        folder.mkdir(parents=True)
+        save_checkpoint(model, cfg, folder / "snn.pt", epoch=1)
+    names = [entry["name"] for entry in server.list_checkpoints(folders)]
+    check(names == ["default-models/snn.pt", "models/snn.pt", "models-2/snn.pt", "models-2-2/snn.pt"],
+          f"each folder's own name comes first, and a name already used gets the next free number: {names}")
 
 
 def check_arguments() -> None:
@@ -259,6 +283,7 @@ def main() -> None:
         (static / "app.js").write_text("")
         write_checkpoints(folder, other)
         asyncio.run(check_server(folder, other, static))
+        check_folder_names(Path(tmp) / "names")
     check_arguments()
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)
