@@ -74,8 +74,10 @@ function standInStats(block, sampleRate, model) {
       const spiked = snn ? model.hidden.map((n) => [...Array(n).keys()].filter(() => Math.random() < 0.02 + rms)) : null;
       const spikes = spiked?.map((layer) => layer.length) ?? null;
       const parts = snn
-        ? { first_layer: 2.0e6, spikes: spikes.reduce((a, b) => a + b, 0) * 900, neuron_updates: 1.6e5, stft: 2.3e4 }
-        : { first_layer: 6.4e6, spikes: 0, neuron_updates: 0, stft: 2.3e4 };
+        ? // spikes: each spike's additions, plus the bias and skip additions of every step, so not 0 in silence
+          { first_layer: 2.0e6, spikes: spikes.reduce((a, b) => a + b, 0) * 900 + 4.6e4, neuron_updates: 1.6e5, stft: 2.3e4 }
+        : // a conventional model: all of its multiply-accumulates
+          { first_layer: 6.4e6, spikes: 0, neuron_updates: 0, stft: 2.3e4 };
       return { pj: Object.values(parts).reduce((a, b) => a + b, 0), parts, spikes, spiked };
     }),
   };
