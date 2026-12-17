@@ -115,7 +115,7 @@ async function stop() {
   closeMic();
   await session.finish();
   const loop = take.blocks.map(joinBlocks);
-  if (loop[0].length) player.port.postMessage({ loop });
+  if (loop[0].length) player.port.postMessage({ loop }, loop.map((a) => a.buffer));
   setState("looping");
 }
 
