@@ -83,7 +83,7 @@ function showParts() {
           row.append(cell);
           continue;
         }
-        cell.innerHTML = `<span class="bar" style="width:${share * 6}rem;background:${COLOURS[slot]}"></span>`;
+        cell.innerHTML = `<span class="bar model-${slot}" style="width:${share * 6}rem"></span>`;
         cell.append(`${round((parts[part] ?? 0) * 1e-6)} µJ, ${Math.round(share * 100)} %`);
         row.append(cell);
       }
