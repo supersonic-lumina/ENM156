@@ -22,7 +22,8 @@ class Raster {
   }
 
   add({ frames, frameSeconds }) {
-    const snn = frames.length > 0 && frames[0].spiked;
+    if (!frames.length) return;
+    const snn = Boolean(frames[0].spiked);
     this.box.hidden = !snn;
     if (!snn) return;
     const name = this.session.chosen?.[this.slot];
