@@ -1,3 +1,5 @@
+import { connect } from "./server.js";
+import { setupListening } from "./listen.js";
 import { mic, unsupportedReason, openMic, listMics, processingSettings, setOutput } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -136,6 +138,7 @@ if (reason) {
     $("mic-allow").hidden = true;
     $("mic-controls").hidden = false;
     startMeter();
+    await setupListening(await connect(mic.context.sampleRate));
   });
   $("mic-select").addEventListener("change", (e) => useMic(e.target.value));
   navigator.mediaDevices.addEventListener("devicechange", async () => {

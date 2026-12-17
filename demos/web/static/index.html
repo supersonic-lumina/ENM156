@@ -32,5 +32,18 @@
       <label><input type="radio" name="output" value="speakers" checked> Speakers: hear it after recording, so the microphone doesn't pick it up</label>
     </fieldset>
   </section>
+
+  <section id="listen" hidden>
+    <h2>Listen</h2>
+    <button id="record" type="button">Record</button>
+    <fieldset id="streams">
+      <legend>Hear</legend>
+      <label><input type="radio" name="stream" value="voice"> Voice</label>
+      <label><input type="radio" name="stream" value="noise"> Noise</label>
+      <label><input type="radio" name="stream" value="noisy" checked> Noisy</label>
+      <label><input type="radio" name="stream" value="a"> Model A</label>
+      <label><input type="radio" name="stream" value="b"> Model B</label>
+    </fieldset>
+  </section>
 </body>
 </html>

@@ -56,3 +56,11 @@ body {
 #output label {
   display: block;
 }
+
+#streams {
+  margin-top: 1rem;
+}
+
+#streams label {
+  margin-right: 1rem;
+}
