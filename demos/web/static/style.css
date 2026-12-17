@@ -158,8 +158,12 @@ input[type="radio"]:checked {
 }
 
 input[type="checkbox"]:disabled {
-  border-color: var(--line);
+  border-color: var(--muted);
   cursor: default;
+}
+
+label:has(input:disabled) {
+  color: var(--muted);
 }
 
 input[type="range"] {
