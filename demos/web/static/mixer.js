@@ -95,6 +95,7 @@ function changed() {
   document.getElementById("seed").textContent = `seed ${seed}`;
   history.replaceState(null, "", `#${mixLink()}`);
   session.setNoise(addNoise ? mixLink() : "");
+  if (take.state === "recording") take.mixChanged = true;
   showSnr();
   mixer.dispatchEvent(new Event("change"));
 }

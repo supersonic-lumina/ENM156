@@ -11,7 +11,8 @@ const MAX_SECONDS = 30;
 export const listening = new EventTarget(); // "micblock" events carry each microphone block
 // state: "idle", "recording", "waiting" (for the server's last blocks) or "looping".
 // blocks: what came back for the take, one list per stream.
-export const take = { state: "idle", blocks: STREAMS.map(() => []), sent: 0 };
+// mixChanged: the noise mix changed while recording.
+export const take = { state: "idle", blocks: STREAMS.map(() => []), sent: 0, mixChanged: false };
 
 let session, player, out, gains, reopenMic, recordButton;
 let chosen = "noisy";
@@ -84,8 +85,11 @@ function setState(state) {
   applyOutputRule();
   recordButton.textContent = state === "recording" ? "Stop" : "Record";
   recordButton.disabled = state === "waiting";
-  document.getElementById("take-status").textContent =
-    state === "waiting" ? "Waiting for the models to catch up…" : state === "looping" ? "Playing the take on a loop." : "";
+  let status = "";
+  if (state === "waiting") status = "Waiting for the models to catch up…";
+  if (state === "looping") status = "Playing the take on a loop.";
+  if (state === "looping" && take.mixChanged) status += " The noise mix changed during the take.";
+  document.getElementById("take-status").textContent = status;
   listening.dispatchEvent(new Event("state"));
 }
 
@@ -99,6 +103,7 @@ async function record() {
   player.port.postMessage({ clear: true });
   take.blocks = STREAMS.map(() => []);
   take.sent = 0;
+  take.mixChanged = false;
   showTime();
   setState("recording");
 }
