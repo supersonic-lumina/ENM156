@@ -10,6 +10,7 @@ Checks demos/web/session.py on small untrained models, without a sound card or a
   - without noise there is no voice, noise or SNR; a new noise mix keeps everything lined up
   - a checkpoint that can't run live is refused with the reason
   - a noise source that runs out is refused with both lengths; noise read as a column is flattened
+  - with a loud voice and loud noise, noisy and what the model hears are clipped to [-1, 1]
 
   .venv/bin/python tests/test_demo_session.py
 """
@@ -137,11 +138,12 @@ def check_lined_up(tmp: Path) -> None:
     d = s.delay
     voice, noise_out, noisy = joined(outs, "voice"), joined(outs, "noise"), joined(outs, "noisy")
     lag = lambda x: np.concatenate([np.zeros(d), x])[:len(mic)]  # noqa: E731
+    heard = np.clip(mic + noise, -1, 1)
     check(len(voice) == len(mic) and np.allclose(voice, lag(mic), atol=1e-6)
-          and np.allclose(noise_out, lag(noise), atol=1e-6) and np.allclose(noisy, lag(mic + noise), atol=1e-6),
+          and np.allclose(noise_out, lag(noise), atol=1e-6) and np.allclose(noisy, lag(heard), atol=1e-6),
           f"voice, noise and noisy are the microphone and the noise, {d} samples later")
     for i, (model, cfg) in enumerate([(model_a, cfg_a), (model_b, cfg_b)]):
-        expected, _ = live_demo.denoise_in_blocks(model, cfg, torch.from_numpy(mic + noise).float(), CPU)
+        expected, _ = live_demo.denoise_in_blocks(model, cfg, torch.from_numpy(heard).float(), CPU)
         got = joined(outs, "models", i)
         worst = np.abs(got - lag(expected.numpy())).max()
         check(len(got) == len(mic) and worst < 1e-4,
@@ -184,7 +186,7 @@ def check_energy(tmp: Path) -> None:
 
     denoiser, meter = StreamingDenoiser(model, cfg, CPU), CostMeter(model)
     hop = cfg["stft"]["hop"]
-    for block in torch.from_numpy(mic[:frames * hop]).float().split(hop):
+    for block in torch.from_numpy(np.clip(mic, -1, 1)[:frames * hop]).float().split(hop):
         denoiser.process(block)
         meter.add()
     expected = meter.cost(cfg)["pj"] * meter.frames
@@ -209,9 +211,9 @@ def check_new_noise(tmp: Path) -> None:
     after = s.process(mic[3000:])
     lag = np.concatenate([np.zeros(s.delay), mic])
     voice_ok = np.allclose(after["voice"], lag[3000:6000], atol=1e-6)
-    sum_ok = np.allclose(after["noisy"], after["voice"] + after["noise"], atol=1e-6)
+    sum_ok = np.allclose(after["noisy"], np.clip(after["voice"] + after["noise"], -1, 1), atol=1e-6)
     check(before["voice"] is None and voice_ok and sum_ok and after["stats"]["snr"] is not None,
-          "a new noise mix: voice still lines up, noisy is voice + noise, and there is an SNR")
+          "a new noise mix: voice still lines up, noisy is voice + noise (clipped), and there is an SNR")
 
 
 def check_refused(tmp: Path) -> None:
@@ -245,6 +247,25 @@ def check_column_noise(tmp: Path) -> None:
           "noise read as a mono column (n, 1) is flattened like the microphone")
 
 
+def check_clipped(tmp: Path) -> None:
+    t = np.arange(16000) / 16000
+    mic, noise = 0.9 * np.sin(2 * np.pi * 220 * t), 0.9 * np.sin(2 * np.pi * 350 * t + 1)
+    path, model, cfg = saved(tmp, "mlp")
+    s = session.Session([path], 16000, Reader(noise))
+    outs = run(s, mic)
+    lag = lambda x: np.concatenate([np.zeros(s.delay), x])[:len(mic)]  # noqa: E731
+    heard = np.clip(mic + noise, -1, 1)
+    noisy = joined(outs, "noisy")
+    check(np.abs(mic + noise).max() > 1.5 and np.abs(noisy).max() <= 1
+          and np.allclose(noisy, lag(heard), atol=1e-6)
+          and np.allclose(joined(outs, "voice"), lag(mic), atol=1e-6)
+          and np.allclose(joined(outs, "noise"), lag(noise), atol=1e-6),
+          "a loud voice and loud noise: noisy is clipped to [-1, 1], voice and noise aren't")
+    expected, _ = live_demo.denoise_in_blocks(model, cfg, torch.from_numpy(heard).float(), CPU)
+    worst = np.abs(joined(outs, "models", 0) - lag(expected.numpy())).max()
+    check(worst < 1e-4, f"the model hears the clipped sound (largest difference {worst:.1e})")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         check_resampler()
@@ -255,6 +276,7 @@ def main() -> None:
         check_refused(Path(tmp))
         check_noise_runs_out(Path(tmp))
         check_column_noise(Path(tmp))
+        check_clipped(Path(tmp))
     if failures:
         print(f"\n{len(failures)} failed")
         sys.exit(1)

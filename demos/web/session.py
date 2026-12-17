@@ -7,8 +7,9 @@ and draws out. Needs src/ on sys.path.
   out["voice"], out["noise"], out["noisy"], out["models"], out["stats"]
   session.set_noise(other)
 
-Each model hears the noisy sound (mic + noise) at its own sample rate, in blocks
-of its stft.hop, through StreamingDenoiser. Every stream comes out delayed by
+Each model hears the noisy sound (mic + noise, clipped to [-1, 1] as a
+microphone's converter would) at its own sample rate, in blocks of its
+stft.hop, through StreamingDenoiser. Every stream comes out delayed by
 `session.delay` samples, so they all line up. Without noise the mic is the noisy
 input, and voice, noise and the SNR are None.
 
@@ -191,7 +192,7 @@ class Session:
         noise = np.zeros(n) if self.noise is None else np.asarray(self.noise.read(n), dtype=np.float64).reshape(-1)
         if len(noise) != n:
             raise ValueError(f"the noise source's read({n}) gave {len(noise)} samples, not {n}")
-        noisy = voice + noise
+        noisy = np.clip(voice + noise, -1, 1)
         outs, stats = [], []
         for model, delay in zip(self.models, self.model_out):
             y, s = model(noisy)
