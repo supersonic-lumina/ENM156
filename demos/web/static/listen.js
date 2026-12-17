@@ -24,7 +24,6 @@ export async function setupListening(serverSession, reopen) {
   await context.audioWorklet.addModule("worklets.js");
 
   const capture = new AudioWorkletNode(context, "capture", {
-    numberOfOutputs: 0,
     channelCount: 1,
     channelCountMode: "explicit",
     processorOptions: { blockSize: session.blockSize },
@@ -37,7 +36,7 @@ export async function setupListening(serverSession, reopen) {
     showTime();
     if (take.sent >= MAX_SECONDS * context.sampleRate) stop();
   };
-  mic.input.connect(capture);
+  mic.input.connect(capture).connect(context.destination); // its output is silent; the connection keeps it running
 
   player = new AudioWorkletNode(context, "player", {
     numberOfInputs: 0,

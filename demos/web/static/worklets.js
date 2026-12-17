@@ -25,13 +25,15 @@ class Capture extends AudioWorkletProcessor {
 
 // Plays several streams in step, one output each: blocks as they come,
 // or a whole take on a loop. Messages: {blocks}, {loop}, {clear}, where
-// blocks and loop hold one Float32Array per stream.
+// blocks and loop hold one Float32Array per stream. When blocks run out, it
+// waits for two before it plays again, so a late block doesn't cut in twice.
 class Player extends AudioWorkletProcessor {
   constructor() {
     super();
     this.queue = [];
     this.at = 0;
     this.loop = null;
+    this.starved = true;
     this.port.onmessage = ({ data }) => {
       if (data.blocks) this.queue.push(data.blocks);
       if (data.loop || data.clear) {
@@ -43,9 +45,14 @@ class Player extends AudioWorkletProcessor {
   }
 
   process(_, outputs) {
+    if (!this.loop && this.starved && this.queue.length < 2) return true;
+    this.starved = false;
     for (let i = 0; i < outputs[0][0].length; i++) {
       const streams = this.loop ?? this.queue[0];
-      if (!streams) break;
+      if (!streams) {
+        this.starved = true;
+        break;
+      }
       outputs.forEach((output, s) => (output[0][i] = streams[s][this.at]));
       this.at++;
       if (this.at === streams[0].length) {
