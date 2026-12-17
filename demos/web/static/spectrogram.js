@@ -9,6 +9,7 @@ const TOP_HZ = 8000; // the models' band at 16 kHz
 const FLOOR_DB = -100; // colour range, dB relative to a full-scale sine
 const CEIL_DB = -20;
 const SHOWN = ["noisy", "a", "b"];
+const LOUD = { noisy: "fg", a: "model-a", b: "model-b" }; // the colour of each spectrogram's loud end
 
 // In-place radix-2 FFT; the length is a power of 2.
 function fft(re, im) {
@@ -45,8 +46,9 @@ const hann = Float32Array.from({ length: SIZE }, (_, i) => 0.5 - 0.5 * Math.cos(
 
 // Keeps the last canvas-width columns, so it can redraw in new colours.
 class Spectrogram {
-  constructor(canvas, sampleRate) {
+  constructor(canvas, sampleRate, loud) {
     this.canvas = canvas;
+    this.loud = loud;
     this.context = canvas.getContext("2d");
     this.bins = Math.min(SIZE / 2, Math.floor((TOP_HZ / sampleRate) * SIZE));
     this.pending = new Float32Array(0);
@@ -83,10 +85,10 @@ class Spectrogram {
     if (this.columns.length > width) this.columns.shift();
   }
 
-  // One hue: the background for quiet, --spec-loud for loud.
+  // One hue: the background for quiet, this spectrogram's colour for loud.
   draw() {
     const { width, height } = this.canvas;
-    const [quiet, loud] = [rgb("bg"), rgb("spec-loud")];
+    const [quiet, loud] = [rgb("bg"), rgb(this.loud)];
     const pixels = this.context.createImageData(width, height);
     const left = width - this.columns.length;
     for (let y = 0; y < height; y++) {
@@ -102,7 +104,7 @@ class Spectrogram {
 }
 
 export function setupSpectrograms(session, onReset) {
-  const spectrograms = SHOWN.map((name) => new Spectrogram(document.getElementById(`spec-${name}`), session.sampleRate));
+  const spectrograms = SHOWN.map((name) => new Spectrogram(document.getElementById(`spec-${name}`), session.sampleRate, LOUD[name]));
   session.addEventListener("blocks", ({ data }) => {
     SHOWN.forEach((name, i) => spectrograms[i].push(data[STREAMS.indexOf(name)]));
   });

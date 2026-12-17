@@ -12,7 +12,6 @@
   --error: #b00020;
   --model-a: #257de0;
   --model-b: #f47230;
-  --spec-loud: #0b3a75; /* the spectrogram goes from --bg (quiet) to this (loud) */
   --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0h8L4 5z' fill='%23191919'/%3E%3C/svg%3E");
 }
 
@@ -30,7 +29,6 @@
     --error: #ff6b6b;
     --model-a: #338ced;
     --model-b: #e76624;
-    --spec-loud: #9cc8ff;
       --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0h8L4 5z' fill='%23efefef'/%3E%3C/svg%3E");
   }
 }
@@ -47,7 +45,6 @@
   --error: #ff6b6b;
   --model-a: #338ced;
   --model-b: #e76624;
-  --spec-loud: #9cc8ff;
   --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0h8L4 5z' fill='%23efefef'/%3E%3C/svg%3E");
 }
 
