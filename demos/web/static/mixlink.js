@@ -1,7 +1,13 @@
 // Noise levels and links as in #115's demos/web/noise.py.
 
-// Each source's highest level, as in noise.py's SOURCES. 0 is off.
+// Each source's highest level, as in noise.py's SOURCES. 0 is off. The
+// server's list replaces this one (setSources); the stand-in uses it as it is.
 export const SOURCES = { pink: 100, brown: 100, hum: 100, fan: 100, rain: 70, clicks: 60, siren: 100 };
+
+export function setSources(sources) {
+  for (const name of Object.keys(SOURCES)) delete SOURCES[name];
+  Object.assign(SOURCES, sources);
+}
 
 // The RMS of a source alone at this level (above 0), in dBFS.
 export const dbfs = (level) => -65 + level / 2;

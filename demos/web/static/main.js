@@ -144,6 +144,7 @@ if (reason) {
     startMeter();
     try {
       const session = await connect(mic.context.sampleRate);
+      session.addEventListener("error", ({ data }) => showError(data));
       await setupListening(session, () => useMic($("mic-select").value));
       setupMixer(session);
       setupModels(session);

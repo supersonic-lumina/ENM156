@@ -101,6 +101,7 @@ function showTime() {
 async function record() {
   if (!mic.track && !(await reopenMic())) return;
   player.port.postMessage({ clear: true });
+  session.start();
   take.blocks = STREAMS.map(() => []);
   take.sent = 0;
   take.mixChanged = false;

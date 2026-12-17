@@ -2,13 +2,13 @@
 
 import { listening, take } from "./listen.js";
 import { mic } from "./mic.js";
-import { SOURCES, dbfs, mixDbfs, parseLink } from "./mixlink.js";
+import { SOURCES, dbfs, mixDbfs, parseLink, setSources } from "./mixlink.js";
 
 const VOICE_GATE = -50; // dBFS: quieter microphone blocks count as silence
 const VOICE_BLOCKS = 50; // how many voiced blocks the voice level is the mean of
 
 export const mixer = new EventTarget(); // "change" when the mix changes
-const levels = Object.fromEntries(Object.keys(SOURCES).map((name) => [name, 0]));
+let levels = {};
 let seed = "0";
 let addNoise = true;
 let session;
@@ -27,6 +27,8 @@ const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0].toString(
 
 export function setupMixer(serverSession) {
   session = serverSession;
+  if (session.sources) setSources(session.sources);
+  levels = Object.fromEntries(Object.keys(SOURCES).map((name) => [name, 0]));
   const sliders = document.getElementById("sliders");
   for (const [name, highest] of Object.entries(SOURCES)) {
     const label = document.createElement("label");
@@ -124,7 +126,7 @@ async function updatePreview() {
   preview = null;
   if (!document.getElementById("preview").checked || !addNoise) return;
   const samples = await session.preview(mixLink());
-  if (request !== previewRequest) return; // the mix changed meanwhile
+  if (!samples || request !== previewRequest) return; // refused, or the mix changed meanwhile
   const buffer = mic.context.createBuffer(1, samples.length, session.sampleRate);
   buffer.copyToChannel(samples, 0);
   preview = new AudioBufferSourceNode(mic.context, { buffer, loop: true });
