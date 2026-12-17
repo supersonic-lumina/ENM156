@@ -16,6 +16,8 @@ let voicePowers = [];
 let preview = null; // the noise playing on its own
 let previewRequest = 0;
 let previewTimer;
+let sendTimer;
+const SEND_DELAY = 150; // ms: a dragged slider updates the link and the server once it pauses, not at every step
 
 // Settings like "fan=20&rain=40&seed=8f3a": the sources that are on, in SOURCES order, then the seed.
 export function mixLink() {
@@ -104,8 +106,13 @@ function changed() {
     label.querySelector("output").textContent = levels[name] ? `${dbfs(levels[name]).toFixed(1)} dBFS` : "off";
   }
   document.getElementById("seed").textContent = `seed ${seed}`;
-  history.replaceState(null, "", `#${mixLink()}`);
-  session.setNoise(addNoise ? mixLink() : "");
+  // Chrome ignores replaceState after 200 calls in 10 s, and each noise message
+  // restarts the sources on the server, so a drag sends only where it pauses.
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => {
+    history.replaceState(null, "", `#${mixLink()}`);
+    session.setNoise(addNoise ? mixLink() : "");
+  }, SEND_DELAY);
   if (take.state === "recording") take.mixChanged = true;
   showSnr();
   mixer.dispatchEvent(new Event("change"));

@@ -42,7 +42,10 @@ class Capture extends AudioWorkletProcessor {
 // Plays several streams in step, one output each: blocks as they come,
 // or a whole take on a loop. Messages: {blocks}, {loop}, {clear}, where
 // blocks and loop hold one Float32Array per stream. When blocks run out, it
-// waits for two before it plays again, so a late block doesn't cut in twice.
+// fades out from the last sample, and waits for two before it plays again, so
+// a late block doesn't cut in twice. It then starts from the newest two, so the
+// sound doesn't stay behind by the time it waited, and fades in.
+const RAMP = 128; // samples to fade in or out over, about 3 ms
 class Player extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -50,26 +53,53 @@ class Player extends AudioWorkletProcessor {
     this.at = 0;
     this.loop = null;
     this.starved = true;
+    this.last = []; // each stream's last sample played, to fade out from when blocks run out
+    this.level = 0; // 0 to 1: how far faded in
     this.port.onmessage = ({ data }) => {
       if (data.blocks) this.queue.push(data.blocks);
       if (data.loop || data.clear) {
         this.queue = [];
         this.at = 0;
         this.loop = data.loop ?? null;
+        this.starved = !this.loop;
+        this.level = data.loop ? 1 : 0; // the loop fades in and out by itself
+        this.last = [];
       }
     };
   }
 
+  // Fills the rest of the outputs from index i with each stream's last sample, fading out.
+  fadeOut(outputs, i) {
+    for (; i < outputs[0][0].length; i++) {
+      this.level = Math.max(0, this.level - 1 / RAMP);
+      outputs.forEach((output, s) => (output[0][i] = (this.last[s] ?? 0) * this.level));
+    }
+  }
+
   process(_, outputs) {
-    if (!this.loop && this.starved && this.queue.length < 2) return true;
-    this.starved = false;
+    if (!this.loop && this.starved) {
+      if (this.queue.length < 2) {
+        this.fadeOut(outputs, 0);
+        return true;
+      }
+      if (this.queue.length > 2) {
+        this.queue.splice(0, this.queue.length - 2); // what waited is late now: play the newest
+        this.at = 0;
+      }
+      this.starved = false;
+    }
     for (let i = 0; i < outputs[0][0].length; i++) {
       const streams = this.loop ?? this.queue[0];
       if (!streams) {
         this.starved = true;
+        this.fadeOut(outputs, i);
         break;
       }
-      outputs.forEach((output, s) => (output[0][i] = streams[s][this.at]));
+      if (!this.loop) this.level = Math.min(1, this.level + 1 / RAMP);
+      outputs.forEach((output, s) => {
+        this.last[s] = streams[s][this.at];
+        output[0][i] = this.last[s] * this.level;
+      });
       this.at++;
       if (this.at === streams[0].length) {
         this.at = 0;

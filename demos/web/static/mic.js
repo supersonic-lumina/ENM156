@@ -78,7 +78,7 @@ export function closeMic() {
   source = null;
   mic.stream?.getTracks().forEach((t) => t.stop());
   mic.stream = mic.track = null;
-  mic.events.dispatchEvent(new Event("change"));
+  mic.events.dispatchEvent(new CustomEvent("change", { detail: "microphone" }));
 }
 
 // Audio inputs, as {deviceId, label}. Labels are only known after permission.
