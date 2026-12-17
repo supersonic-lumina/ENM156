@@ -67,11 +67,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Check that the image has CPU-only PyTorch and the denoiser
+      - name: Check that the image has CPU-only PyTorch, the denoiser and the defaults' folder
         if: env.PUBLISH != 'true'
         run: |
           docker run --rm ghcr.io/supersonic-lumina/enm156-demo:latest python -c "
-          import torch, denoiser.stream
+          import os, torch, denoiser.stream
           assert torch.version.cuda is None, torch.version.cuda
-          print('torch', torch.__version__)
+          print('torch', torch.__version__, 'defaults', os.listdir('/app/default-models'))
           "
