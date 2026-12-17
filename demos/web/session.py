@@ -167,6 +167,9 @@ class Session:
     def __init__(self, models: Sequence[str | Path], sample_rate: int, noise: Noise | None) -> None:
         """models: checkpoint paths; sample_rate: the page's; noise: anything with read(n), or None.
         Raises ValueError with the reason for a checkpoint that can't run live."""
+        # Sets PyTorch's thread count for the whole process, not just this session: fine with one
+        # session per process, but in a server with several it holds for all of them. Denormals are
+        # flushed only in the calling thread, so process() should run in the thread that made the session.
         for_small_blocks(CPU)
         cfg = load_config()
         self.sample_rate = sample_rate
