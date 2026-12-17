@@ -2,6 +2,7 @@
 
 import { listening, take } from "./listen.js";
 import { setupSpectrograms } from "./spectrogram.js";
+import { setupSpikes } from "./spikes.js";
 
 export function setupCharts(session) {
   const resets = [];
@@ -10,6 +11,7 @@ export function setupCharts(session) {
     if (take.state === "recording") resets.forEach((reset) => reset());
   });
   setupSpectrograms(session, onReset);
+  setupSpikes(session, onReset);
   document.getElementById("stand-in").hidden = !session.standIn;
   document.getElementById("charts").hidden = false;
 }
