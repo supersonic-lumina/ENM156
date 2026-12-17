@@ -75,3 +75,15 @@ jobs:
           assert torch.version.cuda is None, torch.version.cuda
           print('torch', torch.__version__, 'defaults', os.listdir('/app/default-models'))
           "
+
+      # Runs once demos/web/server.py is on the branch (#116). Without /models mounted, like a first run.
+      - name: Check that the server starts in the image with only the defaults
+        if: env.PUBLISH != 'true' && hashFiles('demos/web/server.py') != ''
+        run: |
+          docker run -d --name demo -p 127.0.0.1:8000:8000 ghcr.io/supersonic-lumina/enm156-demo:latest
+          for i in $(seq 60); do
+            if curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:8000/; then up=1; break; fi
+            sleep 1
+          done
+          docker logs demo
+          [ "$(docker inspect -f '{{.State.Running}}' demo)" = true ] && [ -n "$up" ]
