@@ -6,6 +6,7 @@ import sys
 from typing import Any
 import os
 import shutil
+import uuid
 from pathlib import Path
 
 import torch
@@ -88,11 +89,17 @@ def save_checkpoint(model, cfg, path, **info):
 def write_checkpoint(checkpoint: dict[str, Any], path: str | Path) -> None:
     """Writes `checkpoint` under a temporary name and then renames it, so an
     interrupted save never leaves a half-written checkpoint, and a file linked
-    to this path (see CheckpointSaver.finish) is replaced, not changed."""
+    to this path (see CheckpointSaver.finish) is replaced, not changed. The
+    temporary name is new each time, so two saves to one path at once don't
+    write into the same file; a failed save removes it."""
     path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    torch.save(checkpoint, tmp)
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "xb") as f:
+            torch.save(checkpoint, f)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)  # only still there if the save failed
 
 
 def checkpoint_info(path: str | Path) -> dict[str, Any]:
