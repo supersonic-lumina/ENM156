@@ -58,7 +58,8 @@ and the server catches up after the recording stops.
  "stats": {...}, "queued": 0}
 ```
 
-- `index`: which microphone block since `start`, counting from 0
+- `index`: which microphone block since `start`, counting from 0. A block that
+  gives an `error` counts too
 - `streams`: the order of the streams in the binary message, each `samples`
   long and lined up. `A` and `B` are the models in the order of `start`.
   Without added noise there is no `voice` and no `noise`
@@ -82,8 +83,13 @@ and the server catches up after the recording stops.
 `error`, when a message can't be done; the session goes on as before:
 
 ```json
-{"type": "error", "message": "runs/snn/x.pt can't run live: it was trained with stft.causal = false, ..."}
+{"type": "error", "to": "start", "message": "runs/snn/x.pt can't run live: it was trained with stft.causal = false, ..."}
+{"type": "error", "to": "block", "index": 3, "message": "send start before the first block"}
 ```
+
+- `to`: the `type` of the message it answers (`start`, `noise`, `preview`),
+  `block` for a microphone block, or `null` for a message without a type
+- `index`: only with `block`, the block's `index` as in `block`
 
 ### Page to server
 

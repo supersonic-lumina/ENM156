@@ -95,14 +95,22 @@ class Connection:
     async def handle_queue(self) -> None:
         while True:
             kind, data = await self.queue.get()
+            answer: dict[str, Any] = {"to": None}  # which message an error answers
             try:
                 if kind == WSMsgType.BINARY:
-                    await self.block(data)
+                    answer = {"to": "block", "index": self.blocks}
+                    self.blocks += 1  # also when it fails, so the page's count and the index agree
+                    await self.block(data, answer["index"])
                 else:
-                    await self.command(json.loads(data))
+                    message = json.loads(data)
+                    if not isinstance(message, dict):
+                        raise ValueError("a message is a JSON object")
+                    if isinstance(message.get("type"), str):
+                        answer = {"to": message["type"]}
+                    await self.command(message)
             except (ValueError, KeyError, TypeError, OSError, SystemExit) as error:
                 # SystemExit: load_checkpoint's way to refuse a checkpoint
-                await self.ws.send_str(to_json({"type": "error", "message": self.hide_paths(str(error))}))
+                await self.ws.send_str(to_json({"type": "error", **answer, "message": self.hide_paths(str(error))}))
 
     def hide_paths(self, text: str) -> str:
         """The checkpoints' names in place of the server's paths to them."""
@@ -146,7 +154,7 @@ class Connection:
         else:
             raise ValueError(f"unknown message type: {kind!r}")
 
-    async def block(self, data: bytes) -> None:
+    async def block(self, data: bytes, index: int) -> None:
         if self.session is None:
             raise ValueError("send start before the first block")
         mic = torch.from_numpy(np.frombuffer(data, dtype="<f4").astype(np.float32))
@@ -154,11 +162,10 @@ class Connection:
         streams = {"voice": out.get("voice"), "noise": out.get("noise"), "noisy": out["noisy"]}
         streams |= {chr(ord("A") + i): audio for i, audio in enumerate(out["models"])}
         streams = {name: np.asarray(audio, dtype="<f4") for name, audio in streams.items() if audio is not None}
-        await self.ws.send_str(to_json({"type": "block", "index": self.blocks, "samples": len(mic),
+        await self.ws.send_str(to_json({"type": "block", "index": index, "samples": len(mic),
                                         "streams": list(streams), "stats": out["stats"],
                                         "queued": self.queue.qsize()}))
         await self.ws.send_bytes(b"".join(audio.tobytes() for audio in streams.values()))
-        self.blocks += 1
 
 
 def sample_rate(value: Any) -> int:

@@ -13,6 +13,8 @@ without a browser:
   - a preview of a mix, a new mix while running, an empty link for no noise,
     and errors for a block before start, an unknown checkpoint, a wrong sample
     rate and a noise link that is refused
+  - each error says which message it answers, and which block; a block that
+    fails still counts, so the next one has the index the page expects
   - the page is served from static/, and the server listens on 127.0.0.1 unless told otherwise
 
   .venv/bin/python tests/test_demo_server.py
@@ -40,6 +42,7 @@ from denoiser.model import make_model, save_checkpoint  # noqa: E402
 SMALL = {"stft": {"n_fft": 128, "hop": 64, "long_factor": 0, "causal": True},
          "model": {"type": "mlp", "hidden": [16], "output": "mask", "filterbank": ""}}
 LATENCY = 100  # samples the stand-in session delays everything by
+FAILING = 13  # the stand-in session fails on a block this long
 PLAIN = SCORED = ""  # checkpoint names as the list gives them, set in check_server
 failures: list[str] = []
 
@@ -81,6 +84,8 @@ class StandInSession:
         self.noise = noise
 
     def process(self, block: torch.Tensor) -> dict[str, Any]:
+        if len(block) == FAILING:
+            raise ValueError(f"a block of {FAILING} samples")
         time.sleep(self.slow_seconds)
         delayed = torch.cat([self.history, block])
         voice, self.history = delayed[:len(block)], delayed[len(block):]
@@ -212,6 +217,26 @@ async def check_errors(client: TestClient) -> None:
           f"a checkpoint the session refuses is named in the error, not shown by its path: {refused_model}")
     await ws.send_json({"type": "start", "models": [PLAIN, PLAIN], "sample_rate": 48000, "noise": None})
     check((await receive_json(ws))["type"] == "started", "the connection goes on after an error")
+    await ws.send_json({"type": "noise", "noise": "rain=x"})
+    noise = await receive_json(ws)
+    await ws.send_json({"type": "nonsense"})
+    nonsense = await receive_json(ws)
+    await ws.send_str("not json")
+    not_json = await receive_json(ws)
+    for size in (10, FAILING, 10):
+        await ws.send_bytes(np.zeros(size, dtype="<f4").tobytes())
+    first, _ = await receive_block(ws)
+    failed = await receive_json(ws)
+    after, _ = await receive_block(ws)
+    answers = {"start": [unknown, rate, refused, refused_model], "preview": [empty_preview], "noise": [noise],
+               "nonsense": [nonsense], None: [not_json]}
+    check(all(error["type"] == "error" and error["to"] == to and "index" not in error
+              for to, errors in answers.items() for error in errors),
+          f"an error says which message it answers: {[e.get('to') for errors in answers.values() for e in errors]}")
+    check(early["to"] == "block" and early["index"] == 0, f"an error about a block says which one: {early}")
+    got = (first["index"], failed["type"], failed["to"], failed.get("index"), after["index"])
+    check(got == (0, "error", "block", 1, 2),
+          f"a block that fails still counts, so the next block's index is the page's count: {got}")
     await ws.close()
 
 
