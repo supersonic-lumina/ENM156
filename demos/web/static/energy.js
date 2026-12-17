@@ -6,8 +6,8 @@ import { COLOURS } from "./spikes.js";
 
 const SLOTS = ["a", "b"];
 const PARTS = {
-  first_layer: "Multiply-accumulates (an SNN's first layer)",
-  spikes: "Spikes",
+  first_layer: "Multiply-accumulates (in an SNN, only its first layer)",
+  spikes: "Spikes, plus bias and skip additions every step",
   neuron_updates: "Neuron updates",
   stft: "STFT and features",
 };
