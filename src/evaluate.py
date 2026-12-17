@@ -17,6 +17,10 @@ per operation are set in [energy].
 The scores are computed in worker processes (--workers, default: one per CPU
 core, at most MAX_WORKERS), so with --model they run while the model works on
 the next clips.
+
+With --model and --save-scores, the scores are also stored in the checkpoint
+(info["test"], with the settings and test files they came from), so the demo
+can show them; denoiser.model.checkpoint_info reads them back.
 """
 import argparse
 import json
@@ -29,14 +33,13 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-import torch
 from pesq import pesq, PesqError
 from pystoi import stoi
 
 from denoiser.config import UNCHECKED, add_config_args, get_device, load_config, resolve_path
 from denoiser.data import load_pairs, split_files
 from denoiser.metrics import composite
-from denoiser.model import describe_model, load_checkpoint
+from denoiser.model import describe_model, load_checkpoint, load_for_scores, save_test_scores
 from denoiser.pipeline import denoise
 from denoiser.snn.stats import CostMeter, cost_lines
 
@@ -278,15 +281,19 @@ def main() -> None:
     ap.add_argument("--split", default="test", choices=("test", "val"),
                     help="val: for choosing between models, so the test set stays untouched.")
     ap.add_argument("--every", type=int, default=1, help="Score each Nth clip of the split only.")
-    ap.add_argument("--save-scores",action="store_true",help="Save evaluation scores and settings in the model checkpoint.")
+    ap.add_argument("--save-scores", action="store_true",
+                    help='Also store the scores in the checkpoint, as info["test"] (see checkpoint_info).')
     ap.add_argument("--workers", type=int, default=None,
                     help=f"Processes that compute the scores (default: one per CPU core, at most {MAX_WORKERS}).")
     add_config_args(ap)
     args = ap.parse_args()
+    if args.save_scores and (args.split != "test" or not args.model):
+        ap.error("--save-scores needs --model and --split test")
     cfg = load_config(args.set)
 
     if args.model:
         device = get_device(cfg)
+        checkpoint = load_for_scores(args.model) if args.save_scores else None
         model, model_cfg = load_checkpoint(args.model, cfg, device, checked=UNCHECKED not in args.set)
         print(f"Evaluating {args.model} on up to {args.num_clips} {args.split} clips"
               + (f", each {args.every}th" if args.every > 1 else "") + "...")
@@ -300,41 +307,14 @@ def main() -> None:
         results, fixed = evaluate_model(lambda wav: denoise(model, wav, model_cfg, device),
                                         load_pairs(files, args.num_clips, sr, every=args.every), cached, meter.add,
                                         args.workers)
-
         if len(fixed) > len(cached):
             save_cache(key, fixed, cache)
-
-        if args.save_scores:
-            path = Path(args.model)
-
-            # Read the existing checkpoint without building the model.
-            checkpoint = torch.load(
-                path,
-                map_location="cpu",
-                weights_only=True,
-            )
-
-            # Preserve the existing metadata (epoch, val_loss, etc.).
-            info = checkpoint.setdefault("info", {})
-
-            # Add the evaluation results and the settings used.
-            info["test"] = {
-                "scores": results,
-                "split": args.split,
-                "num_clips": args.num_clips,
-                "every": args.every,
-                "data": [str(f) for f in files],
-            }
-
-            # Write to a temporary file first, then replace the original.
-            tmp = path.with_name(path.name + ".tmp")
-            torch.save(checkpoint, tmp)
-            os.replace(tmp, path)
-
-            print(f"Saved evaluation scores to {path}")
-
+        if checkpoint is not None:
+            save_test_scores(checkpoint, args.model, {
+                "scores": results, "split": args.split, "num_clips": args.num_clips, "clips": len(fixed),
+                "every": args.every, "data": [f"{f.parent.name}/{f.name}" for f in files]})
+            print(f"Saved the scores in {args.model}")
         lines = cost_lines(meter.cost(model_cfg), model_cfg)
-
         width = max(len(label) for label, _ in lines)
         for label, text in lines:
             print(f"  cost, {label + ':':{width + 1}s} {text}")

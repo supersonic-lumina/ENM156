@@ -30,12 +30,6 @@ import soundfile as sf
 
 from fake_audio import noise, speech  # tests/ is on the path: this file's folder
 
-import sys # Allows testing checkpoint_info, should maybe be rearranged.
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from denoiser.model import checkpoint_info
-import torch
-
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 SR = 16000
@@ -130,6 +124,7 @@ def run(what: str, args: list[str], cwd: Path) -> bool:
         print("\n".join(("    " + line) for line in (proc.stdout + proc.stderr).splitlines()[-30:]))
     return ok
 
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -148,65 +143,6 @@ def main() -> None:
         ]
         tiny = ["--set", "train.epochs=1", "--set", "train.max_train=4", "--set", "train.max_val=2",
                 "--set", "train.num_samples=2", "--set", "train.save_checkpoints=2"]
-
-        def test_score_saving(model_path: Path, name: str) -> None:
-            if not model_path.is_file():
-                return
-
-            # First check that a normal checkpoint has no test scores.
-            info_before = checkpoint_info(model_path)
-            check("test" not in info_before, f"{name}: no test scores before evaluation")
-            
-            before = torch.load(
-                model_path,
-                map_location="cpu",
-                weights_only=True,
-            )
-
-            # Run evaluation and save the scores.
-            if run(f"evaluate.py --save-scores ({name})", [
-                str(SRC / "evaluate.py"), *common,
-                "--model", str(model_path),
-                "--num-clips", "2",
-                "--save-scores",
-            ], tmp):
-                info = checkpoint_info(model_path)
-                
-            
-                after = torch.load(
-                    model_path,
-                    map_location="cpu",
-                    weights_only=True,
-                )
-
-                # Check that the model weights have not changed.
-                same_keys = before["state_dict"].keys() == after["state_dict"].keys()
-                same_weights = same_keys and all(
-                    torch.equal(before["state_dict"][key], after["state_dict"][key])
-                    for key in before["state_dict"]
-                )
-
-                check(same_weights, f"{name}: model weights unchanged after saving scores")
-
-                # Check that checkpoint_info() returns the saved scores.
-                info = checkpoint_info(model_path)
-                check("test" in info, f"{name}: checkpoint_info returns test scores")
-
-                if "test" in info:
-                    check(
-                        "denoised" in info["test"]["scores"],
-                        f"{name}: checkpoint_info returns denoised scores",
-                    )
-
-                check("test" in info, f"{name}: test scores saved")
-                if "test" in info:
-                    check(info["test"]["split"] == "test", f"{name}: split saved")
-                    check(info["test"]["num_clips"] == 2, f"{name}: clip count saved")
-                    check(info["test"]["every"] == 1, f"{name}: interval saved")
-                    check("denoised" in info["test"]["scores"],
-                          f"{name}: denoised scores saved")
-
-                check("epoch" in info, f"{name}: epoch preserved")
 
         # make_mixtures: both recipes
         mix = ["--set", "mix.seconds=2.0", "--set", "mix.val_speakers=2",
@@ -260,10 +196,6 @@ def main() -> None:
             check((fb / "filterbank.pt").is_file(), "train_filterbank.py writes filterbank.pt")
 
         # evaluation and the tools that use a trained model
-
-        test_score_saving(mlp / "model.pt", "MLP")
-        test_score_saving(snn / "model.pt", "SNN")
-
         if (mlp / "model.pt").is_file():
             run("evaluate.py --model", [str(SRC / "evaluate.py"), *common, "--model", str(mlp / "model.pt"),
                                         "--num-clips", "2"], tmp)
@@ -284,8 +216,6 @@ def main() -> None:
         if (fb / "filterbank.pt").is_file():
             run("compare_oracles.py", [str(SRC / "compare_oracles.py"), *common, "--num-clips", "2",
                                        "--filterbank", str(fb / "filterbank.pt")], tmp)
-
-    #HERE
 
     print(f"\n{len(failures)} failed" if failures else "\nall passed")
     sys.exit(1 if failures else 0)

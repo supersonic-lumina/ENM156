@@ -79,26 +79,45 @@ def describe_model(cfg):
 
 def save_checkpoint(model, cfg, path, **info):
     """Writes the model and the settings needed to rebuild it, plus `info`
-    (e.g. epoch=, val_PESQ=) to say which model it is. The file is written
-    under a temporary name and then renamed, so an interrupted save never
-    leaves a half-written checkpoint, and a file linked to this path (see
-    CheckpointSaver.finish) is replaced, not changed."""
-    path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
+    (e.g. epoch=, val_PESQ=) to say which model it is (see write_checkpoint)."""
     stored = {s: cfg[s] for s in MODEL_SECTIONS}
     stored["data"] = {"sample_rate": cfg["data"]["sample_rate"]}  # the rate it was trained at
-    torch.save({"config": stored,
-                "state_dict": model.state_dict(), "info": info}, tmp)
+    write_checkpoint({"config": stored, "state_dict": model.state_dict(), "info": info}, path)
+
+
+def write_checkpoint(checkpoint: dict[str, Any], path: str | Path) -> None:
+    """Writes `checkpoint` under a temporary name and then renames it, so an
+    interrupted save never leaves a half-written checkpoint, and a file linked
+    to this path (see CheckpointSaver.finish) is replaced, not changed."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(checkpoint, tmp)
     os.replace(tmp, path)
 
+
 def checkpoint_info(path: str | Path) -> dict[str, Any]:
-    """Return checkpoint metadata without constructing the model."""
-    checkpoint = torch.load(
-        path,
-        map_location="cpu",
-        weights_only=True,
-    )
-    return checkpoint.get("info", {})
+    """A checkpoint's info (epoch, validation score, test scores, ...), without
+    building the model. An old checkpoint that holds only weights has none: {}."""
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    return checkpoint.get("info", {}) if "state_dict" in checkpoint else {}
+
+
+def load_for_scores(path: str | Path) -> dict[str, Any]:
+    """The checkpoint at `path` as it is on disk, for save_test_scores. Read it
+    before the evaluation, so the scores go with the model that was scored even
+    if the file is replaced meanwhile. Stops for an old checkpoint that holds
+    only weights: it has no place for them."""
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    if "state_dict" not in checkpoint:
+        raise SystemExit(f"{path} holds only weights (an old checkpoint): it can't store test scores")
+    return checkpoint
+
+
+def save_test_scores(checkpoint: dict[str, Any], path: str | Path, test: dict[str, Any]) -> None:
+    """Writes `checkpoint` (from load_for_scores) to `path` with info["test"] = test.
+    Everything else in it stays as it was."""
+    write_checkpoint({**checkpoint, "info": {**checkpoint.get("info", {}), "test": test}}, path)
+
 
 class CheckpointSaver:
     """Saves checkpoints during training, after each epoch's validation,
