@@ -1,7 +1,8 @@
 // The chosen microphone and the AudioContext, shared with the rest of the page.
 //
 // Other modules connect to `mic.input`, a GainNode that stays the same when the
-// microphone changes, and listen for "change" events on `mic.events`.
+// microphone changes, and listen for "change" events on `mic.events`. An event's
+// `detail` says what changed: "microphone" or "output" (headphones or speakers).
 
 const PROCESSING = ["echoCancellation", "noiseSuppression", "autoGainControl"];
 
@@ -43,23 +44,31 @@ export async function openMic(deviceId) {
     throw err;
   }
 
-  if (!mic.context) {
-    mic.context = new AudioContext();
-    mic.input = mic.context.createGain();
-  }
-  await mic.context.resume();
-  if (request !== latest) {
+  let newSource;
+  try {
+    if (!mic.context) {
+      mic.context = new AudioContext();
+      mic.input = mic.context.createGain();
+    }
+    await mic.context.resume();
+    if (request !== latest) {
+      stream.getTracks().forEach((t) => t.stop());
+      return false;
+    }
+    newSource = mic.context.createMediaStreamSource(stream);
+  } catch (err) {
+    // The previous microphone stays chosen, and the new one is released.
     stream.getTracks().forEach((t) => t.stop());
-    return false;
+    throw err;
   }
 
   source?.disconnect();
   mic.stream?.getTracks().forEach((t) => t.stop());
   mic.stream = stream;
   mic.track = stream.getAudioTracks()[0];
-  source = mic.context.createMediaStreamSource(stream);
+  source = newSource;
   source.connect(mic.input);
-  mic.events.dispatchEvent(new Event("change"));
+  mic.events.dispatchEvent(new CustomEvent("change", { detail: "microphone" }));
   return true;
 }
 
@@ -79,5 +88,5 @@ export function processingSettings() {
 
 export function setOutput(output) {
   mic.output = output;
-  mic.events.dispatchEvent(new Event("change"));
+  mic.events.dispatchEvent(new CustomEvent("change", { detail: "output" }));
 }
