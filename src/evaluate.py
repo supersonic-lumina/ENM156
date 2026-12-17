@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+import torch
 from pesq import pesq, PesqError
 from pystoi import stoi
 
@@ -277,6 +278,7 @@ def main() -> None:
     ap.add_argument("--split", default="test", choices=("test", "val"),
                     help="val: for choosing between models, so the test set stays untouched.")
     ap.add_argument("--every", type=int, default=1, help="Score each Nth clip of the split only.")
+    ap.add_argument("--save-scores",action="store_true",help="Save evaluation scores and settings in the model checkpoint.")
     ap.add_argument("--workers", type=int, default=None,
                     help=f"Processes that compute the scores (default: one per CPU core, at most {MAX_WORKERS}).")
     add_config_args(ap)
@@ -298,9 +300,41 @@ def main() -> None:
         results, fixed = evaluate_model(lambda wav: denoise(model, wav, model_cfg, device),
                                         load_pairs(files, args.num_clips, sr, every=args.every), cached, meter.add,
                                         args.workers)
+
         if len(fixed) > len(cached):
             save_cache(key, fixed, cache)
+
+        if args.save_scores:
+            path = Path(args.model)
+
+            # Read the existing checkpoint without building the model.
+            checkpoint = torch.load(
+                path,
+                map_location="cpu",
+                weights_only=True,
+            )
+
+            # Preserve the existing metadata (epoch, val_loss, etc.).
+            info = checkpoint.setdefault("info", {})
+
+            # Add the evaluation results and the settings used.
+            info["test"] = {
+                "scores": results,
+                "split": args.split,
+                "num_clips": args.num_clips,
+                "every": args.every,
+                "data": [str(f) for f in files],
+            }
+
+            # Write to a temporary file first, then replace the original.
+            tmp = path.with_name(path.name + ".tmp")
+            torch.save(checkpoint, tmp)
+            os.replace(tmp, path)
+
+            print(f"Saved evaluation scores to {path}")
+
         lines = cost_lines(meter.cost(model_cfg), model_cfg)
+
         width = max(len(label) for label, _ in lines)
         for label, text in lines:
             print(f"  cost, {label + ':':{width + 1}s} {text}")

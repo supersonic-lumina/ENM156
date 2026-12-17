@@ -91,6 +91,14 @@ def save_checkpoint(model, cfg, path, **info):
                 "state_dict": model.state_dict(), "info": info}, tmp)
     os.replace(tmp, path)
 
+def checkpoint_info(path: str | Path) -> dict[str, Any]:
+    """Return checkpoint metadata without constructing the model."""
+    checkpoint = torch.load(
+        path,
+        map_location="cpu",
+        weights_only=True,
+    )
+    return checkpoint.get("info", {})
 
 class CheckpointSaver:
     """Saves checkpoints during training, after each epoch's validation,
