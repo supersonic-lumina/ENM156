@@ -41,7 +41,8 @@ function pageModel({ name, config, test, live }) {
 //                spikes: [12, 3],    spikes per layer, or null if not an SNN
 //                spiked: [[3, 17], [8]] }] }  per layer, the neurons that spiked, or null
 // From #114's stats: { snr, models: [{ frames, pj: [...], spikes: [[...]] | null, load }] },
-// in the order of start(). parts and spiked aren't in #114 yet, so they are null.
+// in the order of start(). parts and spiked come from #118's session change
+// (branch feat/118-demo-session-stats), not merged yet; until then they are null.
 function pageStats(stats, models) {
   const model = (raw, info) => ({
     frameSeconds: info?.frameSeconds ?? 0,
