@@ -18,6 +18,8 @@ RUN apt-get update \
  && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
 
+# denoiser finds the repository by its config.toml, and reads its defaults from it.
+COPY config.toml .
 COPY src/ src/
 COPY demos/web/ demos/web/
 

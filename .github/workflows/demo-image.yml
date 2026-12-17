@@ -10,12 +10,14 @@ on:
       - demos/**
       - src/**
       - requirements.txt
+      - config.toml
       - .github/workflows/demo-image.yml
   pull_request:
     paths:
       - demos/**
       - src/**
       - requirements.txt
+      - config.toml
       - .github/workflows/demo-image.yml
 
 permissions:
