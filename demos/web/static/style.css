@@ -48,3 +48,11 @@ body {
   flex-basis: 100%;
   margin: 0;
 }
+
+#output {
+  margin-top: 1rem;
+}
+
+#output label {
+  display: block;
+}

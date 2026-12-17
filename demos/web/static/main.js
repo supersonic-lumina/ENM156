@@ -1,4 +1,4 @@
-import { mic, unsupportedReason, openMic, listMics, processingSettings } from "./mic.js";
+import { mic, unsupportedReason, openMic, listMics, processingSettings, setOutput } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -82,6 +82,11 @@ function startMeter() {
     requestAnimationFrame(draw);
   }
   draw();
+}
+
+for (const radio of document.querySelectorAll('input[name="output"]')) {
+  radio.checked = radio.value === mic.output;
+  radio.addEventListener("change", () => setOutput(radio.value));
 }
 
 const reason = unsupportedReason();
