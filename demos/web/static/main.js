@@ -1,4 +1,4 @@
-import { mic, unsupportedReason, openMic, listMics } from "./mic.js";
+import { mic, unsupportedReason, openMic, listMics, processingSettings } from "./mic.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -28,6 +28,25 @@ async function fillMicList() {
   );
 }
 
+const PROCESSING_NAMES = {
+  echoCancellation: "echo cancellation",
+  noiseSuppression: "noise suppression",
+  autoGainControl: "automatic gain",
+};
+
+// Says whether the browser turned its own processing off, as asked.
+function showProcessing() {
+  const settings = processingSettings();
+  const on = Object.keys(settings).filter((k) => settings[k] === true);
+  const unknown = Object.keys(settings).filter((k) => settings[k] === undefined);
+  const names = (keys) => keys.map((k) => PROCESSING_NAMES[k]).join(", ");
+  let text = "The browser's echo cancellation, noise suppression and automatic gain are off.";
+  if (on.length) text = `The browser did not turn off its ${names(on)}, so the models hear processed sound.`;
+  else if (unknown.length) text = `The browser does not say whether its ${names(unknown)} ${unknown.length > 1 ? "are" : "is"} off.`;
+  $("processing").textContent = text;
+  $("processing").classList.toggle("error", on.length + unknown.length > 0);
+}
+
 async function useMic(deviceId) {
   try {
     await openMic(deviceId);
@@ -37,6 +56,7 @@ async function useMic(deviceId) {
     return false;
   }
   mic.track.addEventListener("ended", () => showError("The microphone stopped. Choose it again or plug it back in."));
+  showProcessing();
   await fillMicList();
   return true;
 }

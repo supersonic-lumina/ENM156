@@ -43,3 +43,8 @@ body {
   font-variant-numeric: tabular-nums;
   min-width: 5rem;
 }
+
+#processing {
+  flex-basis: 100%;
+  margin: 0;
+}
