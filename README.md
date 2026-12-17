@@ -122,7 +122,7 @@ edit or remove that line in the file, since `--set` can't override it.
 
 ### Evaluation
 
-With `--save-scores`, the evaluation scores are added to the checkpoint under `info["test"]`, together with the split, `--num-clips`, `--every`, and the test data. The existing model weights and checkpoint metadata are preserved. The updated checkpoint is first written to a temporary file and then renamed to replace the original, following the same approach as `save_checkpoint`.
+`--save-scores` also stores the scores in the checkpoint as `info["test"]`, with the split, clip count and test data; `checkpoint_info(path)` in `denoiser.model` reads them.
 
 ```bash
 .venv/bin/python src/evaluate.py --model runs/default/model.pt  # SI-SDR, PESQ, STOI, CSIG/CBAK/COVL, SSNR on test clips
