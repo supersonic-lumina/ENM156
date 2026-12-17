@@ -17,7 +17,7 @@ function describe(model) {
   if (!model) return "";
   const settings = `${model.type}, layers ${model.hidden.join("-")}, ${model.sampleRate / 1000} kHz`;
   if (!model.scores) return `${settings}. No test scores.`;
-  const scores = Object.entries(model.scores).map(([name, value]) => `${name} ${value.toFixed(2)}`);
+  const scores = Object.entries(model.scores).map(([name, value]) => `${name} ${Number.isFinite(value) ? value.toFixed(2) : "n/a"}`);
   return `${settings}. Test: ${scores.join(", ")}.`;
 }
 
