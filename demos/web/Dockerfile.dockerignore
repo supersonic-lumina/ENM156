@@ -1,0 +1,7 @@
+# Only what the Dockerfile copies, from the repository root.
+*
+!requirements.txt
+!src/
+!demos/web/
+**/__pycache__
+**/.venv
