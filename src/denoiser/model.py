@@ -90,17 +90,42 @@ def save_checkpoint(model, cfg, path, **info):
 def write_checkpoint(checkpoint: dict[str, Any], path: str | Path) -> None:
     """Writes `checkpoint` under a temporary name and then renames it, so an
     interrupted save never leaves a half-written checkpoint, and a file linked
-    to this path (see CheckpointSaver.finish) is replaced, not changed. The
-    temporary name is new each time, so two saves to one path at once don't
-    write into the same file; a failed save removes it."""
+    to this path (see CheckpointSaver.finish) is replaced, not changed."""
+    tmp = write_temporary(checkpoint, path)
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)  # only still there if the rename failed
+
+
+def temporary_name(path: str | Path, kind: str) -> Path:
+    """A name next to `path` that is new each time, so two saves to one path at
+    once never use the same one."""
     path = Path(path)
-    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    return path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.{kind}")
+
+
+def write_temporary(checkpoint: dict[str, Any], path: str | Path) -> Path:
+    """Writes `checkpoint` under a temporary name next to `path` and returns
+    that name. A failed save removes the file."""
+    tmp = temporary_name(path, "tmp")
     try:
         with open(tmp, "xb") as f:
             torch.save(checkpoint, f)
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)  # only still there if the save failed
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return tmp
+
+
+def link_unless_taken(source: Path, path: Path) -> bool:
+    """Gives the file `source` the name `path` too, unless a file has that
+    name: a hard link never replaces one, unlike a rename. Returns whether it did."""
+    try:
+        os.link(source, path)
+    except FileExistsError:
+        return False
+    return True
 
 
 def checkpoint_info(path: str | Path) -> dict[str, Any]:
@@ -126,33 +151,49 @@ def file_stamp(stat: os.stat_result) -> tuple[int, int, int]:
 def load_for_scores(path: str | Path) -> ReadCheckpoint:
     """Reads the checkpoint at `path` once, for the evaluation and for
     save_test_scores, so the scores are stored with the weights that were
-    scored. Stops for an old checkpoint that holds only weights (it has no
-    place for them), and for a folder it can't write in, before the evaluation
-    rather than after it."""
+    scored. Stops before the evaluation rather than after it for an old
+    checkpoint that holds only weights (it has no place for them), and for a
+    folder where it can't make a hard link (save_test_scores needs one)."""
     path = Path(path).resolve()
     with open(path, "rb") as f:
         stamp = file_stamp(os.fstat(f.fileno()))
         checkpoint = torch.load(f, map_location="cpu", weights_only=True)
     if "state_dict" not in checkpoint:
         raise SystemExit(f"{path} holds only weights (an old checkpoint): it can't store test scores")
-    if not os.access(path.parent, os.W_OK):
-        raise SystemExit(f"Can't write in {path.parent}, so the test scores can't be stored there")
+    probe = temporary_name(path, "link")
+    try:
+        os.link(path, probe)
+    except OSError as e:
+        raise SystemExit(f"Can't make a hard link in {path.parent} ({e}), so the test scores can't be stored there")
+    probe.unlink()
     return ReadCheckpoint(path, checkpoint, stamp)
 
 
 def save_test_scores(read: ReadCheckpoint, test: dict[str, Any]) -> bool:
     """Writes the checkpoint `read` back with info["test"] = test; everything
-    else in it stays as it was. Writes nothing and returns False if the file
-    has changed since it was read (e.g. a training run saved a newer model to
-    it), so a newer checkpoint is never replaced by the older one."""
+    else in it stays as it was. Returns False, and leaves the file as it is,
+    if it isn't the one that was read any more (e.g. a training run saved a
+    newer model to it), so a newer checkpoint is never replaced by the older
+    one, also when it's saved while this runs: the file is moved aside and
+    compared, and the new one only takes its name if no other file took it
+    meanwhile. For that moment the name is missing."""
+    path = read.path
+    tmp = write_temporary({**read.checkpoint, "info": {**read.checkpoint.get("info", {}), "test": test}}, path)
+    aside = temporary_name(path, "aside")
     try:
-        changed = file_stamp(os.stat(read.path)) != read.stamp
-    except FileNotFoundError:
-        changed = True
-    if changed:
-        return False
-    write_checkpoint({**read.checkpoint, "info": {**read.checkpoint.get("info", {}), "test": test}}, read.path)
-    return True
+        try:
+            os.rename(path, aside)
+        except FileNotFoundError:
+            return False
+        if file_stamp(os.stat(aside)) != read.stamp:
+            link_unless_taken(aside, path)  # a newer one: back in its place, unless an even newer one took it
+            return False
+        return link_unless_taken(tmp, path)
+    finally:
+        if aside.exists() and not os.path.lexists(path):  # stopped before the name was given back
+            link_unless_taken(aside, path)
+        tmp.unlink(missing_ok=True)
+        aside.unlink(missing_ok=True)
 
 
 class CheckpointSaver:

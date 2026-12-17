@@ -10,7 +10,8 @@ they are from:
   - test scores (evaluate.py --save-scores) are stored and read back with
     checkpoint_info, and the rest of the checkpoint stays as it was; an old
     checkpoint that holds only weights has no info and is refused
-  - a checkpoint saved again during the evaluation is kept, not replaced; a
+  - a checkpoint saved again during the evaluation is kept, not replaced, also
+    when it's saved while the scores are being stored; a
     failed save leaves the file as it was and no temporary file; scores stored
     through a symlink go into the file it points to
 
@@ -26,11 +27,34 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+import denoiser.model  # noqa: E402
 from denoiser.config import load_config  # noqa: E402
 from denoiser.model import (CheckpointSaver, checkpoint_info, load_checkpoint, load_for_scores,  # noqa: E402
                             make_model, save_checkpoint, save_test_scores, write_checkpoint)
 
 failures = []
+
+
+def save_while_training_saves(module, name, read, test, model, cfg, path, epoch):
+    """save_test_scores(read, test), with a training run saving `epoch` to
+    `path` right after save_test_scores first calls module.<name>, to put that
+    save at one moment of the storing. Returns what save_test_scores returned."""
+    real = getattr(module, name)
+    fired = False
+
+    def then_training_saves(*args, **kwargs):
+        nonlocal fired
+        result = real(*args, **kwargs)
+        if not fired:
+            fired = True
+            save_checkpoint(model, cfg, path, epoch=epoch)
+        return result
+
+    setattr(module, name, then_training_saves)
+    try:
+        return save_test_scores(read, test)
+    finally:
+        setattr(module, name, real)
 
 
 class Unwritable:
@@ -136,6 +160,12 @@ def main():
         check(save_test_scores(load_for_scores(link), test) and link.is_symlink()
               and checkpoint_info(final) == {"epoch": 7, "test": test},
               "scores stored through a symlink go into the file it points to, and the link stays")
+    for epoch, (module, name, when) in enumerate(((torch, "save", "while the scores are written"),
+                                                  (denoiser.model, "file_stamp", "after it was moved aside")), 50):
+        saved = save_while_training_saves(module, name, load_for_scores(final), test, model, cfg, final, epoch)
+        left = [f.name for f in out.iterdir() if f.suffix in (".tmp", ".aside")]
+        check(not saved and checkpoint_info(final) == {"epoch": epoch} and not left,
+              f"a checkpoint saved {when} is kept, and nothing is left: {checkpoint_info(final)}, {left}")
     legacy = out / "legacy.pt"
     torch.save(model.state_dict(), legacy)
     check(checkpoint_info(legacy) == {}, "an old checkpoint with only weights has no info")
