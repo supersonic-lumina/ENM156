@@ -1,6 +1,7 @@
 """
 Checks demos/web/session.py on small untrained models, without a sound card or a browser:
-  - the resampler gives the same block by block as in one go, at 44.1 -> 16 kHz and back
+  - the resampler gives the same block by block as in one go, at page and model rates
+    up and down, also with extra delay
   - voice, noise, noisy and both models' outputs line up with the microphone, for two
     models with a different n_fft, and each model's output is what denoising the noisy
     sound block by block gives
@@ -12,7 +13,9 @@ Checks demos/web/session.py on small untrained models, without a sound card or a
   - the neurons that spiked in each frame agree with its spike counts, with 1 and 2 time
     steps per frame; a conventional model has none
   - without noise there is no voice, noise or SNR; a new noise mix keeps everything lined up
-  - a checkpoint that can't run live is refused with the reason
+  - a checkpoint that can't run live is refused with the reason; one that can't be loaded
+    (a setting of the wrong type, weights that don't fit) with a ValueError, not SystemExit
+  - a checkpoint saved before model.filterbank doesn't take the configured filterbank
   - a noise source that runs out is refused with both lengths; noise read as a column is flattened
   - with a loud voice and loud noise, noisy and what the model hears are clipped to [-1, 1]
 
@@ -118,19 +121,25 @@ def joined(outs: list[dict], key: str, i: int | None = None) -> np.ndarray:
 
 
 def check_resampler() -> None:
-    rng = np.random.default_rng(1)
-    x = rng.standard_normal(20000)
-    for a, b in [(44100, 16000), (16000, 44100)]:
-        whole = session.Resampler(a, b)(x)
-        r, parts, at = session.Resampler(a, b), [], 0
-        while at < len(x):
-            n = int(rng.integers(0, 500))
-            parts.append(r(x[at:at + n]))
-            at += n
-        blocks = np.concatenate(parts)
-        worst = np.abs(blocks - whole).max()
-        check(len(blocks) == len(whole) and worst < 1e-9,
-              f"{a} -> {b} Hz: block by block = in one go (largest difference {worst:.1e})")
+    # several seeds: an output held back one block too long only shows with some block lengths
+    for a, b, extra in [(44100, 16000, 0), (16000, 44100, 0), (44100, 8000, 0), (22050, 16000, 0),
+                        (11025, 16000, 0), (16000, 44100, 100), (8000, 44100, 37)]:
+        worst, same_length = 0.0, True
+        for seed in range(4):
+            rng = np.random.default_rng(seed)
+            x = rng.standard_normal(20000)
+            whole = session.Resampler(a, b, extra)(x)
+            r, parts, at = session.Resampler(a, b, extra), [], 0
+            while at < len(x):
+                n = int(rng.integers(0, 500))
+                parts.append(r(x[at:at + n]))
+                at += n
+            blocks = np.concatenate(parts)
+            same_length &= len(blocks) == len(whole)
+            if same_length:
+                worst = max(worst, float(np.abs(blocks - whole).max()))
+        check(same_length and worst < 1e-9,
+              f"{a} -> {b} Hz (extra {extra}): block by block = in one go (largest difference {worst:.1e})")
 
 
 def check_lined_up(tmp: Path) -> None:
@@ -227,6 +236,48 @@ def check_refused(tmp: Path) -> None:
         check(False, "a checkpoint with stft.causal = false is refused")
     except ValueError as error:
         check("stft.causal = false" in str(error), f"a checkpoint that can't run live is refused: {error}")
+
+
+def edited(tmp: Path, name: str, edit) -> Path:
+    """A small MLP checkpoint whose stored config `edit` changed."""
+    path = saved(tmp, "mlp")[0]
+    checkpoint = torch.load(path, weights_only=True)
+    edit(checkpoint["config"])
+    out = tmp / f"{name}.pt"
+    torch.save(checkpoint, out)
+    return out
+
+
+def check_unloadable(tmp: Path) -> None:
+    for name, edit, what in [
+            ("wrong-kind", lambda c: c["stft"].update(hop="64"), "a setting of the wrong type"),
+            ("wrong-shape", lambda c: c["model"].update(hidden=[32]), "weights that don't fit the network")]:
+        path = edited(tmp, name, edit)
+        try:
+            session.Session([path], 16000, None)
+            check(False, f"a checkpoint with {what} is refused")
+        except ValueError as error:
+            check("can't be loaded" in str(error), f"a checkpoint with {what} is refused with a ValueError")
+        except BaseException as error:  # noqa: BLE001 - SystemExit is what this guards against
+            check(False, f"a checkpoint with {what} is refused with a ValueError, not {type(error).__name__}")
+
+
+def check_old_without_filterbank(tmp: Path) -> None:
+    path = edited(tmp, "no-filterbank", lambda c: c["model"].pop("filterbank"))
+    configured = session.load_config
+    def with_filterbank() -> dict:
+        cfg = configured()
+        cfg["model"]["filterbank"] = "runs/filterbank/filterbank.pt"
+        return cfg
+    session.load_config = with_filterbank
+    try:
+        s = session.Session([path], 16000, None)
+        check(not s.models[0].cfg["model"]["filterbank"],
+              "a checkpoint saved before model.filterbank runs without the configured filterbank")
+    except ValueError as error:
+        check(False, f"a checkpoint saved before model.filterbank runs live: {error}")
+    finally:
+        session.load_config = configured
 
 
 def check_noise_runs_out(tmp: Path) -> None:
@@ -337,6 +388,8 @@ def main() -> None:
         check_spiked(Path(tmp))
         check_new_noise(Path(tmp))
         check_refused(Path(tmp))
+        check_unloadable(Path(tmp))
+        check_old_without_filterbank(Path(tmp))
         check_noise_runs_out(Path(tmp))
         check_column_noise(Path(tmp))
         check_clipped(Path(tmp))
