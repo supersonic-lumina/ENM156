@@ -6,6 +6,7 @@ import { mic, closeMic } from "./mic.js";
 import { STREAMS } from "./server.js";
 
 const FADE = 0.01; // time constant of the crossfade, in seconds
+const LOOP_FADE = 0.005; // the loop fades in and out over this many seconds, so its seam doesn't click
 const MAX_SECONDS = 30;
 
 export const listening = new EventTarget(); // "micblock" events carry each microphone block
@@ -64,8 +65,10 @@ export async function setupListening(serverSession, reopen) {
     radio.addEventListener("change", () => choose(radio.value));
   }
   // A refused start or block shows by Record; a refused start ends the take.
+  // The start's error stays: the blocks after it would only hide why.
   session.addEventListener("error", ({ data }) => {
     if (data.to !== "start" && data.to !== "block") return;
+    if (data.to === "block" && session.refused) return;
     showRecordError(data.message);
     if (data.to === "start" && take.state === "recording") stop();
   });
@@ -94,6 +97,7 @@ function setState(state) {
   let status = "";
   if (state === "waiting") status = "Waiting for the models to catch up…";
   if (state === "looping") status = "Playing the take on a loop.";
+  if (state === "idle" && take.note) status = take.note;
   if (state === "looping" && take.mixChanged) status += " The noise mix changed during the take.";
   document.getElementById("take-status").textContent = status;
   listening.dispatchEvent(new Event("state"));
@@ -110,12 +114,18 @@ function showTime() {
 }
 
 async function record() {
+  const { a, b } = session.chosen ?? {};
+  if (!a || !b) {
+    showRecordError("Choose models A and B first: no checkpoint that can run live is chosen.");
+    return;
+  }
   if (!mic.track && !(await reopenMic())) return;
   player.port.postMessage({ clear: true });
   showRecordError("");
   take.blocks = STREAMS.map(() => []);
   take.sent = 0;
   take.mixChanged = false;
+  take.note = "";
   showTime();
   setState("recording");
   session.start();
@@ -126,10 +136,31 @@ async function record() {
 async function stop() {
   setState("waiting");
   closeMic();
-  await session.finish();
+  const finished = await session.finish();
   const loop = take.blocks.map(joinBlocks);
-  if (loop[0].length) player.port.postMessage({ loop }, loop.map((a) => a.buffer));
+  if (session.refused || !loop[0].length) {
+    // Nothing to play: a refused start (its error shows by Record) or no block back.
+    player.port.postMessage({ clear: true });
+    take.note = session.refused ? "" : "Nothing came back from the server for this take.";
+    setState("idle");
+    return;
+  }
+  if (!finished) showRecordError("The server stopped answering: the take plays as far as it came back.");
+  loop.forEach(fadeEnds);
+  // Fade out what plays live, switch to the loop, and fade back in, so the switch doesn't click.
+  out.gain.setTargetAtTime(0, mic.context.currentTime, FADE);
+  await new Promise((resolve) => setTimeout(resolve, 5 * FADE * 1000));
+  player.port.postMessage({ loop }, loop.map((a) => a.buffer));
   setState("looping");
+}
+
+// A short fade in at the start and out at the end, so the loop's seam doesn't click.
+function fadeEnds(samples) {
+  const n = Math.min(Math.round(LOOP_FADE * mic.context.sampleRate), Math.floor(samples.length / 2));
+  for (let i = 0; i < n; i++) {
+    samples[i] *= i / n;
+    samples[samples.length - 1 - i] *= i / n;
+  }
 }
 
 function joinBlocks(blocks) {
