@@ -2,19 +2,24 @@
 // through a switch. With speakers nothing plays while recording, so the
 // microphone never picks up the demo's own sound.
 
-import { mic } from "./mic.js";
+import { mic, closeMic } from "./mic.js";
 import { STREAMS } from "./server.js";
 
 const FADE = 0.01; // time constant of the crossfade, in seconds
+const MAX_SECONDS = 30;
 
 export const listening = new EventTarget(); // "micblock" events carry each microphone block
-export const take = { state: "idle" }; // "idle" or "recording"
+// state: "idle", "recording", "waiting" (for the server's last blocks) or "looping".
+// blocks: what came back for the take, one list per stream.
+export const take = { state: "idle", blocks: STREAMS.map(() => []), sent: 0 };
 
-let session, player, out, gains;
+let session, player, out, gains, reopenMic, recordButton;
 let chosen = "noisy";
 
-export async function setupListening(serverSession) {
+// reopenMic() opens the chosen microphone again and says whether it worked.
+export async function setupListening(serverSession, reopen) {
   session = serverSession;
+  reopenMic = reopen;
   const context = mic.context;
   await context.audioWorklet.addModule("worklets.js");
 
@@ -26,7 +31,11 @@ export async function setupListening(serverSession) {
   });
   capture.port.onmessage = ({ data }) => {
     listening.dispatchEvent(new MessageEvent("micblock", { data }));
-    if (take.state === "recording") session.send(data);
+    if (take.state !== "recording") return;
+    session.send(data);
+    take.sent += data.length;
+    showTime();
+    if (take.sent >= MAX_SECONDS * context.sampleRate) stop();
   };
   mic.input.connect(capture);
 
@@ -43,7 +52,10 @@ export async function setupListening(serverSession) {
     player.connect(gain, i).connect(out);
     return gain;
   });
-  session.addEventListener("blocks", ({ data }) => player.port.postMessage({ blocks: data }));
+  session.addEventListener("blocks", ({ data }) => {
+    data.forEach((block, i) => take.blocks[i].push(block));
+    player.port.postMessage({ blocks: data });
+  });
   mic.events.addEventListener("change", applyOutputRule);
   applyOutputRule();
 
@@ -51,11 +63,8 @@ export async function setupListening(serverSession) {
     radio.checked = radio.value === chosen;
     radio.addEventListener("change", () => choose(radio.value));
   }
-  const record = document.getElementById("record");
-  record.addEventListener("click", () => {
-    setState(take.state === "recording" ? "idle" : "recording");
-    record.textContent = take.state === "recording" ? "Stop" : "Record";
-  });
+  recordButton = document.getElementById("record");
+  recordButton.addEventListener("click", () => (take.state === "recording" ? stop() : record()));
   document.getElementById("listen").hidden = false;
 }
 
@@ -71,8 +80,47 @@ function applyOutputRule() {
   out.gain.setTargetAtTime(silent ? 0 : 1, mic.context.currentTime, FADE);
 }
 
-export function setState(state) {
+function setState(state) {
   take.state = state;
   applyOutputRule();
+  recordButton.textContent = state === "recording" ? "Stop" : "Record";
+  recordButton.disabled = state === "waiting";
+  document.getElementById("take-status").textContent =
+    state === "waiting" ? "Waiting for the models to catch up…" : state === "looping" ? "Playing the take on a loop." : "";
   listening.dispatchEvent(new Event("state"));
+}
+
+function showTime() {
+  const seconds = Math.floor(take.sent / mic.context.sampleRate);
+  document.getElementById("take-time").textContent = `${seconds} s of ${MAX_SECONDS} s`;
+}
+
+async function record() {
+  if (!mic.track && !(await reopenMic())) return;
+  player.port.postMessage({ clear: true });
+  take.blocks = STREAMS.map(() => []);
+  take.sent = 0;
+  showTime();
+  setState("recording");
+}
+
+// Ends the take: the microphone goes off, and once the server has sent the
+// take's last blocks, the take plays on a loop.
+async function stop() {
+  setState("waiting");
+  closeMic();
+  await session.finish();
+  const loop = take.blocks.map(joinBlocks);
+  if (loop[0].length) player.port.postMessage({ loop });
+  setState("looping");
+}
+
+function joinBlocks(blocks) {
+  const joined = new Float32Array(blocks.reduce((n, b) => n + b.length, 0));
+  let at = 0;
+  for (const block of blocks) {
+    joined.set(block, at);
+    at += block.length;
+  }
+  return joined;
 }

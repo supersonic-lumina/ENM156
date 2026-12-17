@@ -63,6 +63,15 @@ export async function openMic(deviceId) {
   return true;
 }
 
+// Stops the microphone. mic.input stays, silent until openMic().
+export function closeMic() {
+  source?.disconnect();
+  source = null;
+  mic.stream?.getTracks().forEach((t) => t.stop());
+  mic.stream = mic.track = null;
+  mic.events.dispatchEvent(new Event("change"));
+}
+
 // Audio inputs, as {deviceId, label}. Labels are only known after permission.
 export async function listMics() {
   const devices = await navigator.mediaDevices.enumerateDevices();
