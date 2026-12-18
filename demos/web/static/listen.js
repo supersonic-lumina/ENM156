@@ -17,6 +17,7 @@ export const take = { state: "idle", blocks: STREAMS.map(() => []), sent: 0, mix
 
 let session, player, out, gains, reopenMic, recordButton, takeLength;
 let seeking = false; // the seek bar is being dragged: positions from the player don't move it
+let wantPlaying = false; // what Play/Pause last asked for; the player's reports lag behind it
 let chosen = "noisy";
 
 // reopenMic() opens the chosen microphone again and says whether it worked.
@@ -159,6 +160,7 @@ async function stop() {
   const seek = document.getElementById("seek");
   seek.max = takeLength;
   seek.value = 0;
+  wantPlaying = false;
   player.port.postMessage({ take: streams }, streams.map((a) => a.buffer));
   setState("ready");
 }
@@ -166,8 +168,10 @@ async function stop() {
 // Play/Pause, back to the start, and a bar to jump to any point of the take.
 function setupPlayer() {
   const seek = document.getElementById("seek");
-  document.getElementById("play").addEventListener("click", (e) => {
-    player.port.postMessage(e.target.textContent === "Pause" ? { pause: true } : { play: true });
+  document.getElementById("play").addEventListener("click", () => {
+    wantPlaying = !wantPlaying;
+    player.port.postMessage(wantPlaying ? { play: true } : { pause: true });
+    showPlayButton();
   });
   document.getElementById("rewind").addEventListener("click", () => player.port.postMessage({ seek: 0 }));
   seek.addEventListener("input", () => {
@@ -178,9 +182,14 @@ function setupPlayer() {
   seek.addEventListener("change", () => (seeking = false));
 }
 
+function showPlayButton() {
+  document.getElementById("play").textContent = wantPlaying ? "Pause" : "Play";
+}
+
 function showPosition({ at, playing }) {
   if (take.state !== "ready") return;
-  document.getElementById("play").textContent = playing ? "Pause" : "Play";
+  if (!playing && at >= takeLength) wantPlaying = false; // played to the end
+  showPlayButton();
   if (!seeking) document.getElementById("seek").value = at;
   showTimeAt(seeking ? Number(document.getElementById("seek").value) : at);
 }
