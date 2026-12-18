@@ -167,6 +167,8 @@ async function stop() {
   seek.max = takeLength;
   seek.value = 0;
   wantPlaying = false;
+  take.position = 0; // not the last take's, until the player's first report
+  take.seconds = takeLength / mic.context.sampleRate;
   player.port.postMessage({ take: streams }, streams.map((a) => a.buffer));
   setState("ready");
 }
