@@ -6,16 +6,17 @@ import { mic, closeMic } from "./mic.js";
 import { STREAMS } from "./server.js";
 
 const FADE = 0.01; // time constant of the crossfade, in seconds
-const LOOP_FADE = 0.005; // the loop fades in and out over this many seconds, so its seam doesn't click
 const MAX_SECONDS = 30;
 
 export const listening = new EventTarget(); // "micblock" events carry each microphone block
-// state: "idle", "recording", "waiting" (for the server's last blocks) or "looping".
+// state: "idle", "recording", "waiting" (for the server's last blocks) or
+// "ready" (the take is in the player, which plays only when asked).
 // blocks: what came back for the take, one list per stream.
 // mixChanged: the noise mix changed while recording.
 export const take = { state: "idle", blocks: STREAMS.map(() => []), sent: 0, mixChanged: false };
 
-let session, player, out, gains, reopenMic, recordButton;
+let session, player, out, gains, reopenMic, recordButton, takeLength;
+let seeking = false; // the seek bar is being dragged: positions from the player don't move it
 let chosen = "noisy";
 
 // reopenMic() opens the chosen microphone again and says whether it worked.
@@ -53,6 +54,7 @@ export async function setupListening(serverSession, reopen) {
     player.connect(gain, i).connect(out);
     return gain;
   });
+  player.port.onmessage = ({ data }) => showPosition(data);
   session.addEventListener("blocks", ({ data }) => {
     data.forEach((block, i) => take.blocks[i].push(block));
     player.port.postMessage({ blocks: data });
@@ -72,6 +74,7 @@ export async function setupListening(serverSession, reopen) {
     showRecordError(data.message);
     if (data.to === "start" && take.state === "recording") stop();
   });
+  setupPlayer();
   recordButton = document.getElementById("record");
   recordButton.addEventListener("click", () => (take.state === "recording" ? stop() : record()));
   document.getElementById("listen").hidden = false;
@@ -96,10 +99,11 @@ function setState(state) {
   recordButton.disabled = state === "waiting";
   let status = "";
   if (state === "waiting") status = "Waiting for the models to catch up…";
-  if (state === "looping") status = "Playing the take on a loop.";
+  if (state === "ready") status = "The take is ready. Press Play to hear it.";
   if (state === "idle" && take.note) status = take.note;
-  if (state === "looping" && take.mixChanged) status += " The noise mix changed during the take.";
+  if (state === "ready" && take.mixChanged) status += " The noise mix changed during the take.";
   document.getElementById("take-status").textContent = status;
+  document.getElementById("player").hidden = state !== "ready";
   listening.dispatchEvent(new Event("state"));
 }
 
@@ -132,35 +136,56 @@ async function record() {
 }
 
 // Ends the take: the microphone goes off, and once the server has sent the
-// take's last blocks, the take plays on a loop.
+// take's last blocks, the take goes into the player, paused at its start.
 async function stop() {
   setState("waiting");
   closeMic();
   const finished = await session.finish();
-  const loop = take.blocks.map(joinBlocks);
-  if (session.refused || !loop[0].length) {
+  const streams = take.blocks.map(joinBlocks);
+  if (session.refused || !streams[0].length) {
     // Nothing to play: a refused start (its error shows by Record) or no block back.
     player.port.postMessage({ clear: true });
     take.note = session.refused ? "" : "Nothing came back from the server for this take.";
     setState("idle");
     return;
   }
-  if (!finished) showRecordError("The server stopped answering: the take plays as far as it came back.");
-  loop.forEach(fadeEnds);
-  // Fade out what plays live, switch to the loop, and fade back in, so the switch doesn't click.
+  if (!finished) showRecordError("The server stopped answering: the take holds as much as came back.");
+  // Fade out what still plays live before the player takes the take, so it doesn't click.
   out.gain.setTargetAtTime(0, mic.context.currentTime, FADE);
   await new Promise((resolve) => setTimeout(resolve, 5 * FADE * 1000));
-  player.port.postMessage({ loop }, loop.map((a) => a.buffer));
-  setState("looping");
+  takeLength = streams[0].length;
+  const seek = document.getElementById("seek");
+  seek.max = takeLength;
+  seek.value = 0;
+  player.port.postMessage({ take: streams }, streams.map((a) => a.buffer));
+  setState("ready");
 }
 
-// A short fade in at the start and out at the end, so the loop's seam doesn't click.
-function fadeEnds(samples) {
-  const n = Math.min(Math.round(LOOP_FADE * mic.context.sampleRate), Math.floor(samples.length / 2));
-  for (let i = 0; i < n; i++) {
-    samples[i] *= i / n;
-    samples[samples.length - 1 - i] *= i / n;
-  }
+// Play/Pause, back to the start, and a bar to jump to any point of the take.
+function setupPlayer() {
+  const seek = document.getElementById("seek");
+  document.getElementById("play").addEventListener("click", (e) => {
+    player.port.postMessage(e.target.textContent === "Pause" ? { pause: true } : { play: true });
+  });
+  document.getElementById("rewind").addEventListener("click", () => player.port.postMessage({ seek: 0 }));
+  seek.addEventListener("input", () => {
+    seeking = true;
+    player.port.postMessage({ seek: Number(seek.value) });
+    showTimeAt(Number(seek.value));
+  });
+  seek.addEventListener("change", () => (seeking = false));
+}
+
+function showPosition({ at, playing }) {
+  if (take.state !== "ready") return;
+  document.getElementById("play").textContent = playing ? "Pause" : "Play";
+  if (!seeking) document.getElementById("seek").value = at;
+  showTimeAt(seeking ? Number(document.getElementById("seek").value) : at);
+}
+
+function showTimeAt(at) {
+  const rate = mic.context.sampleRate;
+  document.getElementById("position").textContent = `${(at / rate).toFixed(1)} s of ${(takeLength / rate).toFixed(1)} s`;
 }
 
 function joinBlocks(blocks) {
