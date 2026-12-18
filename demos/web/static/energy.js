@@ -119,7 +119,8 @@ function drawPower() {
     g.stroke();
     g.fillText(`${round(uw)} µW`, 4, y(uw) + 4);
   }
-  g.fillText(whole ? `the whole take, ${span.toFixed(1)} s` : `the last ${CHART_SECONDS} s`, left, height - 4);
+  const length = take.seconds ?? span; // the take's own length, as the player shows it
+  g.fillText(whole ? `the whole take, ${length.toFixed(1)} s` : `the last ${CHART_SECONDS} s`, left, height - 4);
 
   SLOTS.forEach((slot, s) => {
     if (!shown.length) return;
