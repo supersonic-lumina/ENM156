@@ -127,6 +127,12 @@ async function record() {
     return;
   }
   if (!mic.track && !(await reopenMic())) return;
+  if (take.state === "ready") {
+    // The take may be playing: fade it out before the player lets it go, so it doesn't click.
+    recordButton.disabled = true;
+    out.gain.setTargetAtTime(0, mic.context.currentTime, FADE);
+    await new Promise((resolve) => setTimeout(resolve, 5 * FADE * 1000));
+  }
   player.port.postMessage({ clear: true });
   showRecordError("");
   take.blocks = STREAMS.map(() => []);
