@@ -115,7 +115,7 @@ function showRecordError(text) {
 }
 
 function showTime() {
-  const seconds = Math.floor(take.sent / mic.context.sampleRate);
+  const seconds = (take.sent / mic.context.sampleRate).toFixed(1); // as the player shows it
   document.getElementById("take-time").textContent = `${seconds} s of ${MAX_SECONDS} s`;
 }
 
