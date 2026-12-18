@@ -80,16 +80,18 @@ class Player extends AudioWorkletProcessor {
     }
     if (!this.take) return;
     const length = this.take[0].length;
-    if (data.play && !this.playing) {
+    if (data.play && this.playing && this.pending?.pause) {
+      this.pending = this.pending.seek === undefined ? null : { seek: this.pending.seek }; // Play while fading out to pause
+    } else if (data.play && !this.playing) {
       if (this.at >= length) this.at = 0; // played to the end: start again
       this.playing = true;
       this.pending = null;
       this.level = 0;
     }
-    if (data.pause && this.playing) this.pending = { pause: true };
+    if (data.pause && this.playing) this.pending = { ...this.pending, pause: true };
     if ("seek" in data) {
       const at = Math.max(0, Math.min(length, data.seek));
-      if (this.playing) this.pending = { seek: at };
+      if (this.playing) this.pending = { ...this.pending, seek: at };
       else this.at = at;
     }
     this.report();
@@ -114,7 +116,7 @@ class Player extends AudioWorkletProcessor {
       const target = this.pending ? 0 : Math.min(1, (length - this.at) / RAMP);
       this.level += Math.max(-1 / RAMP, Math.min(1 / RAMP, target - this.level));
       if (this.pending && this.level <= 0) {
-        if ("seek" in this.pending) this.at = this.pending.seek;
+        if (this.pending.seek !== undefined) this.at = this.pending.seek;
         if (this.pending.pause) this.playing = false;
         this.pending = null;
         this.report();
