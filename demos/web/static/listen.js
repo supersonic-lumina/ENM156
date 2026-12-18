@@ -88,7 +88,9 @@ export function choose(name) {
 }
 
 function applyOutputRule() {
-  const silent = take.state === "recording" && mic.output === "speakers";
+  // With speakers nothing plays on its own: not while recording, nor what the
+  // server still sends after Stop. Only the player, when asked.
+  const silent = mic.output === "speakers" && (take.state === "recording" || take.state === "waiting");
   out.gain.setTargetAtTime(silent ? 0 : 1, mic.context.currentTime, FADE);
 }
 
